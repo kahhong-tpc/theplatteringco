@@ -7,6 +7,7 @@ export interface MenuDishItem {
   description?: string;
   dietaryTags?: string[];
   sortOrder: number;
+  image?: unknown;
 }
 
 export interface MenuSection {
@@ -95,11 +96,22 @@ function parseDietaryTags(raw: unknown): string[] | undefined {
 /**
  * Converts internal `wix:image://` strings to public `https://static.wixstatic.com/media/` URLs.
  */
-function resolveWixImageUrl(wixImage?: string): string | undefined {
-  if (!wixImage || typeof wixImage !== "string") return undefined;
+function resolveWixImageUrl(rawImage?: unknown): string | undefined {
+  if (!rawImage) return undefined;
+
+  const wixImage =
+    typeof rawImage === "string"
+      ? rawImage
+      : typeof rawImage === "object" && rawImage !== null
+      ? (rawImage as { src?: string; url?: string }).src ||
+        (rawImage as { src?: string; url?: string }).url ||
+        ""
+      : "";
+
+  if (!wixImage) return undefined;
   if (wixImage.startsWith("http")) return wixImage;
 
-  const match = wixImage.match(/^wix:image:\/\/v1\/([^/]+)\//);
+  const match = wixImage.match(/^wix:image:\/\/v1\/([^/#]+)/);
   return match ? `https://static.wixstatic.com/media/${match[1]}` : undefined;
 }
 
@@ -144,6 +156,7 @@ function buildLegacyCanapeSections(
       dietaryTags: parseDietaryTags(d.dietaryTags),
       sortOrder: parseNumericField(d.sortOrder, idx + 1),
       type: String(d.type || d.category || "").toLowerCase(),
+      image: resolveWixImageUrl(d.image),
     };
   });
 
@@ -289,6 +302,7 @@ export async function getCateringMenuBySlug(
       description: data.description ? String(data.description).trim() : undefined,
       dietaryTags: parseDietaryTags(data.dietaryTags),
       sortOrder: parseNumericField(data.sortOrder, 999),
+      image: resolveWixImageUrl(data.image),
     };
 
     const sectionIds = extractReferenceIds(data.sections ?? rawItem.sections);

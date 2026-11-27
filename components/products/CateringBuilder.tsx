@@ -18,6 +18,7 @@ export interface Dish {
   title?: string;
   category?: string;
   description?: string;
+  image?: string;
 }
 
 export interface AddOnProduct {
@@ -57,6 +58,31 @@ function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function resolveWixImageUrl(rawImage: unknown): string {
+  if (!rawImage) return "";
+
+  const src =
+    typeof rawImage === "string"
+      ? rawImage
+      : typeof rawImage === "object" && rawImage !== null
+      ? (rawImage as { src?: string; url?: string }).src ||
+        (rawImage as { src?: string; url?: string }).url ||
+        ""
+      : "";
+
+  if (!src) return "";
+  if (src.startsWith("http://") || src.startsWith("https://")) return src;
+
+  // Convert "wix:image://v1/abc123~mv2.jpg/filename.jpg#originWidth=..."
+  // into "https://static.wixstatic.com/media/abc123~mv2.jpg"
+  const match = src.match(/^wix:image:\/\/v1\/([^/#]+)/);
+  if (match?.[1]) {
+    return `https://static.wixstatic.com/media/${match[1]}`;
+  }
+
+  return "";
 }
 
 export default function CateringBuilder({
@@ -1144,16 +1170,28 @@ export default function CateringBuilder({
                       ) : (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {section.items.map((dish) => {
+                            const dishImageUrl = resolveWixImageUrl(
+                              (dish as any).image ?? (dish as any).data?.image
+                            );
+
                             if (isFixed) {
                               return (
                                 <div
                                   key={dish._id}
                                   className="flex items-start justify-between rounded-lg border border-gray-200 bg-gray-50/70 p-4"
                                 >
-                                  <div>
-                                    <div className="font-medium text-gray-900">
-                                      {dish.title}
-                                    </div>
+                                  <div className="w-full">
+                                    {dishImageUrl && (
+                                      <div className="mb-2.5 h-32 w-full overflow-hidden rounded-lg bg-gray-100">
+                                        <img
+                                          src={dishImageUrl}
+                                          alt={dish.title}
+                                          loading="lazy"
+                                          className="h-full w-full object-cover"
+                                        />
+                                      </div>
+                                    )}
+                                    <div className="font-medium text-gray-900">{dish.title}</div>
                                     {dish.description && (
                                       <div className="mt-0.5 text-xs text-gray-500">
                                         {dish.description}
@@ -1192,13 +1230,9 @@ export default function CateringBuilder({
                                 type="button"
                                 disabled={disabled}
                                 onClick={() =>
-                                  toggleSectionItem(
-                                    section._id,
-                                    dish.title,
-                                    section.selectLimit
-                                  )
+                                  toggleSectionItem(section._id, dish.title, section.selectLimit)
                                 }
-                                className={`flex cursor-pointer items-start justify-between rounded-lg border p-4 text-left transition ${
+                                className={`group flex cursor-pointer items-start justify-between rounded-lg border p-4 text-left transition ${
                                   checked
                                     ? "border-black bg-gray-50 ring-1 ring-black"
                                     : disabled
@@ -1206,7 +1240,17 @@ export default function CateringBuilder({
                                     : "border-gray-200 hover:border-gray-400"
                                 }`}
                               >
-                                <div>
+                                <div className="w-full">
+                                  {dishImageUrl && (
+                                    <div className="mb-2.5 h-32 w-full overflow-hidden rounded-lg bg-gray-100">
+                                      <img
+                                        src={dishImageUrl}
+                                        alt={dish.title}
+                                        loading="lazy"
+                                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                      />
+                                    </div>
+                                  )}
                                   <div className="font-medium">{dish.title}</div>
                                   {dish.description && (
                                     <div className="mt-0.5 text-xs text-gray-500">
@@ -1226,9 +1270,7 @@ export default function CateringBuilder({
                                     </div>
                                   )}
                                 </div>
-                                <span className="ml-2 text-lg font-bold">
-                                  {checked ? "✓" : "+"}
-                                </span>
+                                <span className="ml-2 text-lg font-bold">{checked ? "✓" : "+"}</span>
                               </button>
                             );
                           })}

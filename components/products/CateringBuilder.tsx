@@ -8,6 +8,7 @@ import type { AddOnGroupItem } from "@/lib/wix-addon";
 import { useAuth } from "@/context/AuthContext";
 import { MenuSection } from "@/lib/catering";
 import WheelTimePicker from "@/components/ui/WheelTimePicker";
+import { getLocationSurcharge } from "@/lib/locationSurcharge";
 
 export interface Dish {
   _id: string;
@@ -53,6 +54,7 @@ const DEFAULT_RULE: TierRule = {
 
 const STORAGE_KEY = "catering_guest_draft";
 const WIX_STORES_APP_ID = "215238eb-22a5-4c36-9e7b-e7c08025e04e";
+
 
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear();
@@ -746,8 +748,14 @@ export default function CateringBuilder({
     0
   );
 
+  const locationSurcharge = useMemo(
+    () => getLocationSurcharge(postalCode),
+    [postalCode]
+  );
+
   // Singapore F&B Standard: 10% Service Charge, then 9% GST on (Subtotal + Service Charge)
-  const deliveryFee = DELIVERY_TEARDOWN_FEE;
+  const baseDeliveryFee = DELIVERY_TEARDOWN_FEE;
+  const deliveryFee = baseDeliveryFee + locationSurcharge.amount;
   const preTaxSubtotal =
     packageSubtotal +
     presentationPrice +
@@ -1521,6 +1529,11 @@ export default function CateringBuilder({
                           {postalError}
                         </p>
                       )}
+                      {locationSurcharge.amount > 0 && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">
+                          +${locationSurcharge.amount.toFixed(2)} {locationSurcharge.label} applies
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -2122,6 +2135,14 @@ export default function CateringBuilder({
                     ${preTaxSubtotal.toFixed(2)}
                   </dd>
                 </div>
+                {locationSurcharge.amount > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-gray-500">{locationSurcharge.label}</dt>
+                    <dd className="font-medium text-amber-700">
+                      +${locationSurcharge.amount.toFixed(2)}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <dt className="text-gray-500">Delivery and Teardown</dt>
                   <dd className="font-medium">

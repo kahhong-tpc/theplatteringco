@@ -22,7 +22,7 @@ export default function Header({ menuOpen, searchOpen, contactOpen, onMenu, onSe
   const { count } = useBag();
 
   return (
-    <header className="group absolute inset-x-0 top-0 z-30 border-b border-transparent text-ink transition-colors duration-[350ms] hover:border-line hover:bg-white focus-within:border-line focus-within:bg-white">
+    <header className="group fixed bg-white/80 backdrop-blur-sm inset-x-0 top-0 z-30 border-b border-transparent text-ink transition-colors duration-[350ms] hover:border-line hover:bg-white focus-within:border-line focus-within:bg-white fixed">
       <div className="mx-auto grid h-[72px] max-w-site grid-cols-[1fr_auto_1fr] items-center gap-3 px-gutter">
         <div className="flex items-center gap-8">
           <button type="button" onClick={onMenu} aria-expanded={menuOpen} aria-controls="drawer" className={textBtn}>

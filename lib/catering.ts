@@ -7,7 +7,7 @@ export interface MenuDishItem {
   description?: string;
   dietaryTags?: string[];
   sortOrder: number;
-  image?: unknown;
+  image?: string;
 }
 
 export interface MenuSection {
@@ -194,6 +194,22 @@ function buildLegacyCanapeSections(
   }
 
   return sections;
+}
+
+/* Get Category Cover URL */
+export function getCategoryCoverUrl(category: any): string | undefined {
+  if (!category) return undefined;
+
+  const raw =
+    category.media?.mainMedia?.image?.url ||
+    category.media?.items?.[0]?.image?.url ||
+    category.image;
+
+  if (!raw || typeof raw !== "string") return undefined;
+  if (raw.startsWith("http")) return raw;
+
+  const match = raw.match(/^wix:image:\/\/v1\/([^/#]+)/);
+  return match ? `https://static.wixstatic.com/media/${match[1]}` : undefined;
 }
 
 /**

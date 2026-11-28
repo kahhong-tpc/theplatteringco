@@ -7,6 +7,7 @@ import Step2AddOns, { SelectedAddOn } from "@/components/addon/addon";
 import type { AddOnGroupItem } from "@/lib/wix-addon";
 import { useAuth } from "@/context/AuthContext";
 import { MenuSection } from "@/lib/catering";
+import WheelTimePicker from "@/components/ui/WheelTimePicker";
 
 export interface Dish {
   _id: string;
@@ -93,6 +94,7 @@ export default function CateringBuilder({
   addOns = [],
   addOnGroups = [],
   categorySlug,
+  categoryImageUrl,
   drinkMenus = {},
   blackoutDates = [],
   rulesByProductId = {},
@@ -104,6 +106,7 @@ export default function CateringBuilder({
   addOns?: AddOnProduct[];
   addOnGroups?: AddOnGroupItem[];
   categorySlug?: string;
+  categoryImageUrl?: string;
   drinkMenus?: Record<string, string[]>;
   blackoutDates?: BlackoutDateRule[];
   rulesByProductId?: Record<string, TierRule>;
@@ -670,6 +673,7 @@ export default function CateringBuilder({
     (pax - rules.minPax) % paxStep === 0;
   const isValidTime = eventTime >= rules.startTime && eventTime <= rules.endTime;
 
+
   const activeSections: MenuSection[] = rules?.sections || [];
   const isFixedMenuTier = activeSections.length === 0;
 
@@ -1086,36 +1090,16 @@ export default function CateringBuilder({
           <div className="space-y-8 lg:col-span-8">
             {step === 1 && (
               <div className="space-y-8">
-                {/* 1. Package Tier Selector */}
-                {/* <section>
-                  <h2 className="mb-3 text-xl font-bold">Choose Your Package Tier</h2>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:grid-cols-5">
-                    {tiers.map((tier) => {
-                      const active = tier._id === selectedTier?._id;
-                      const thisTierRule = getRuleForTier(tier);
-                      const cardTitle =
-                        thisTierRule?.title?.trim() || tier.name.split("–")[0].trim();
-
-                      return (
-                        <button
-                          key={tier._id}
-                          type="button"
-                          onClick={() => handleTierChange(tier)}
-                          className={`cursor-pointer rounded-xl border p-4 text-left transition ${
-                            active
-                              ? "border-black bg-black text-white"
-                              : "border-gray-200 hover:border-gray-400"
-                          }`}
-                        >
-                          <div className="font-semibold">{cardTitle}</div>
-                          <div className="mt-1 text-sm opacity-80">
-                            {tier.priceData?.formatted?.price} / pax
-                          </div>
-                        </button>
-                      );
-                    })}
+                {console.log("categoryImageURL ",categoryImageUrl)}
+                {categoryImageUrl && (
+                  <div className="h-52 w-full overflow-hidden rounded-2xl border border-gray-200 bg-gray-100 sm:h-64">
+                    <img
+                      src={categoryImageUrl}
+                      alt={categorySlug || "Catering Category"}
+                      className="h-full w-full object-cover"
+                    />
                   </div>
-                </section> */}
+                )}
 
                 {/* 2. Curated Spread Notice (e.g., Grazing Table where activeSections is empty) */}
                 {isFixedMenuTier && selectedTier && (
@@ -1967,13 +1951,11 @@ export default function CateringBuilder({
                       <label className="block text-sm font-medium text-gray-700">
                         Start Time {/*<br />  ({rules.startTime}–{rules.endTime})*/}
                       </label>
-                      <input
-                        type="time"
-                        min={rules.startTime}
-                        max={rules.endTime}
+                      <WheelTimePicker
                         value={eventTime}
-                        onChange={(e) => setEventTime(e.target.value)}
-                        className="mt-1 w-32 rounded-lg border border-gray-300 bg-white px-3 py-2 font-semibold w-full"
+                        onChange={setEventTime}
+                        minTime={rules.startTime}
+                        maxTime={rules.endTime}
                       />
                       {!isValidTime && (
                         <p className="mt-1 text-xs text-red-600">

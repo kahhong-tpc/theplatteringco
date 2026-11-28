@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCateringMenuBySlug } from "@/lib/catering";
+import { getCateringMenuBySlug, getCategoryCoverUrl } from "@/lib/catering";
 import CateringBuilder, {
   BlackoutDateRule,
 } from "@/components/products/CateringBuilder";
@@ -86,6 +86,8 @@ export default async function DynamicCateringMenuPage({
     })
   );
 
+  const categoryImageUrl = getCategoryCoverUrl(data.category);
+
   return (
     <main className="py-10">
       <Hero />
@@ -113,6 +115,7 @@ export default async function DynamicCateringMenuPage({
         addOnGroups={addOnGroups}
         drinkMenus={drinkMenus}
         categorySlug={slug}
+        categoryImageUrl={categoryImageUrl}
         blackoutDates={blackoutDates}
         rulesByProductId={data.rulesByProductId || {}}
       />

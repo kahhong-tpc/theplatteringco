@@ -155,7 +155,7 @@ export const splitTiles: SplitTile[] = [
     title: "Delivered",
     line: "Ready to serve, at your door.",
     cta: "Shop Now",
-    href: "/centrepiece",
+    href: "/delivery",
     img: "/images/delivered.jpg",
     alt: "A uniformed attendant balancing a stack of navy Plattering Co. boxes and two black thermal bags in a wood-panelled lobby",
   },

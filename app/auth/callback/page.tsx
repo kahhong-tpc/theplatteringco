@@ -19,10 +19,17 @@ export default function AuthCallbackPage() {
     completeGoogleLoginCallback()
       .then(async () => {
         await refreshMember();
-        router.replace("/account");
+
+        const returnTo = sessionStorage.getItem("oauth_return_to");
+        if (returnTo) {
+          sessionStorage.removeItem("oauth_return_to");
+          router.replace(returnTo);
+        } else {
+          router.replace("/account");
+        }
       })
       .catch((err) => {
-        setError(err.message || "Google sign-in failed.");
+        setError(err.message || "Sign-in failed.");
       });
   }, [refreshMember, router]);
 
@@ -43,7 +50,7 @@ export default function AuthCallbackPage() {
 
   return (
     <main className="mx-auto max-w-md px-6 py-20 text-center text-sm text-gray-500">
-      Completing sign-in with Google...
+      Completing sign-in...
     </main>
   );
 }

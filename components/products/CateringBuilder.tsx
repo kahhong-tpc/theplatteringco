@@ -9,6 +9,7 @@ import { useAuth } from "@/context/AuthContext";
 import { MenuSection } from "@/lib/catering";
 import WheelTimePicker from "@/components/ui/WheelTimePicker";
 import { getLocationSurcharge } from "@/lib/locationSurcharge";
+import { loginWithWixHostedAuth } from "@/lib/wix-auth";
 
 export interface Dish {
   _id: string;
@@ -221,6 +222,9 @@ export default function CateringBuilder({
   const [postalError, setPostalError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string>("");
+  const [hasMounted, setHasMounted] = useState(false);
+
+  
 
   // Step 4 Loyalty Award Feedback State
   const [loyaltyAward, setLoyaltyAward] = useState<{
@@ -266,9 +270,13 @@ export default function CateringBuilder({
             const matchedTier = tiers.find((t) => t._id === draft.selectedTierId);
             if (matchedTier) setSelectedTier(matchedTier);
           }
-          if (draft.pax) setPax(draft.pax);
-          if (draft.selectedPresentationId)
+          if (draft.pax) setPax(Number(draft.pax));
+          if (draft.selectedBySection) {
+            setSelectedBySection(draft.selectedBySection);
+          }
+          if (draft.selectedPresentationId) {
             setSelectedPresentationId(draft.selectedPresentationId);
+          }
           if (draft.selectedAddOns) setSelectedAddOns(draft.selectedAddOns);
           if (draft.eventDate) setEventDate(draft.eventDate);
           if (draft.eventTime) setEventTime(draft.eventTime);
@@ -290,6 +298,33 @@ export default function CateringBuilder({
     }
   }, [tiers]);
 
+  // Auto-fill empty Step 3 contact & address fields once member loads after login
+  useEffect(() => {
+    if (!isLoggedIn || !member) return;
+
+    const fullName = `${member.firstName || ""} ${member.lastName || ""}`.trim();
+    if (!contactName && fullName) setContactName(fullName);
+    if (!contactEmail && member.email) setContactEmail(member.email);
+    if (!contactPhone && member.phone) setContactPhone(member.phone);
+
+    if (member.defaultAddress) {
+      if (!addressLine1 && member.defaultAddress.addressLine1) {
+        setAddressLine1(member.defaultAddress.addressLine1);
+      }
+      if (!unitNumber && member.defaultAddress.unitNumber) {
+        setUnitNumber(member.defaultAddress.unitNumber);
+      }
+      if (!postalCode && member.defaultAddress.postalCode) {
+        setPostalCode(member.defaultAddress.postalCode);
+      }
+    }
+  }, [isLoggedIn, member]);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  const showLoggedInUI = hasMounted && isLoggedIn;
 
   const step4ProcessedRef = useRef<string | null>(null);
 
@@ -782,8 +817,60 @@ export default function CateringBuilder({
     return new Date(Date.UTC(y, m - 1, d + 3)).toISOString().slice(0, 10);
   }, []);
 
+  // Step 3 Login: Save current draft & redirect to Wix OAuth (no address required yet)
+  const handleLoginAtStep3 = async () => {
+    if (!isStep1Complete || !selectedTier) return;
+    setLoading(true);
+    setCheckoutError("");
+
+    try {
+      const returnToStep3Url = new URL(window.location.href);
+      returnToStep3Url.searchParams.set("step", "3");
+      const relativeReturnPath = `${returnToStep3Url.pathname}${returnToStep3Url.search}`;
+
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          selectedTierId: selectedTier._id,
+          packageTitle:
+            rules?.title?.trim() || selectedTier.name.split("–")[0].trim(),
+          pax,
+          selectedBySection,
+          selectedPresentationId,
+          presentationTitle: activePresentation?.title || "",
+          selectedAddOns,
+          menuSelections: resolvedMenuSelections,
+          eventDate,
+          eventTime,
+          contactName,
+          contactEmail,
+          contactPhone,
+          postalCode,
+          addressLine1,
+          unitNumber,
+          deliveryNotes,
+          subtotal: preTaxSubtotal,
+          serviceCharge,
+          deliveryFee,
+          gstAmount,
+          grandTotal,
+        })
+      );
+
+      sessionStorage.setItem("oauth_return_to", relativeReturnPath);
+      await loginWithWixHostedAuth(relativeReturnPath);
+    } catch (err: any) {
+      console.error("Login redirect error:", err);
+      setCheckoutError(
+        err?.message || "Unable to start sign-in. Please try again."
+      );
+      setLoading(false);
+    }
+  };
+
   // Step 3 -> Step 4: Create Direct Checkout & Redirect to Wix Payment
   const handleProceedToPayment = async (asGuest: boolean) => {
+    
     if (!isStep1Complete || !isStep3AddressValid || !selectedTier) return;
     setLoading(true);
     setCheckoutError("");
@@ -791,15 +878,42 @@ export default function CateringBuilder({
     try {
       // 1. Trigger Wix Member OAuth Login if user selected "Log In & Pay"
       if (!asGuest && !isLoggedIn && !wixClient.auth.loggedIn()) {
-        const loginRequestData = await wixClient.auth.generateOAuthData(
-          window.location.href
+        const returnToStep3Url = new URL(window.location.href);
+        returnToStep3Url.searchParams.set("step", "3");
+        const relativeReturnPath = `${returnToStep3Url.pathname}${returnToStep3Url.search}`;
+
+        // Save Step 1–3 selections before leaving Next.js
+        sessionStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            selectedTierId: selectedTier._id,
+            packageTitle:
+              rules?.title?.trim() || selectedTier.name.split("–")[0].trim(),
+            pax,
+            selectedBySection,
+            selectedPresentationId,
+            presentationTitle: activePresentation?.title || "",
+            selectedAddOns,
+            menuSelections: resolvedMenuSelections,
+            eventDate,
+            eventTime,
+            contactName,
+            contactEmail,
+            contactPhone,
+            postalCode,
+            addressLine1,
+            unitNumber,
+            deliveryNotes,
+            subtotal: preTaxSubtotal,
+            serviceCharge,
+            deliveryFee,
+            gstAmount,
+            grandTotal,
+          })
         );
-        localStorage.setItem(
-          "oauthRedirectData",
-          JSON.stringify(loginRequestData)
-        );
-        const { authUrl } = await wixClient.auth.getAuthUrl(loginRequestData);
-        window.location.href = authUrl;
+
+        sessionStorage.setItem("oauth_return_to", relativeReturnPath);
+        await loginWithWixHostedAuth(relativeReturnPath);
         return;
       }
 
@@ -1033,20 +1147,32 @@ export default function CateringBuilder({
   };
 
   const resolvedMenuSelections = activeSections
-  .map((section) => {
-    const items =
-      section.selectionType === "fixed"
-        ? section.items.map((item) => item.title)
-        : selectedBySection[section._id] || [];
-    return {
-      sectionId: section._id,
-      title: section.title,
-      selectionType: section.selectionType,
-      selectLimit: section.selectLimit,
-      items,
-    };
-  })
-  .filter((group) => group.items.length > 0);
+    .map((section) => {
+      const pickedTitles =
+        section.selectionType === "fixed"
+          ? section.items.map((item) => item.title)
+          : selectedBySection[section._id] || [];
+
+      const richItems = pickedTitles.map((title) => {
+        const matchedDish = section.items.find((d) => d.title === title);
+        const imageUrl = matchedDish
+          ? resolveWixImageUrl(
+              (matchedDish as any).image ?? (matchedDish as any).data?.image
+            )
+          : "";
+        return { title, imageUrl };
+      });
+
+      return {
+        sectionId: section._id,
+        title: section.title,
+        selectionType: section.selectionType,
+        selectLimit: section.selectLimit,
+        items: pickedTitles, // Keeps string[] format for /api/orders & sessionStorage
+        richItems,           // Includes { title, imageUrl } for UI display
+      };
+    })
+    .filter((group) => group.items.length > 0);
 
   const STEPS = [
     { num: 1 as const, label: "1. Menu & Event" },
@@ -1056,7 +1182,7 @@ export default function CateringBuilder({
   ];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-8 p-6">
+    <div className="mx-auto max-w-site space-y-8 p-6">
       {/* 4-Step Progress Bar (Backward-Only Clickable) */}
       <nav aria-label="Progress" className="border-b border-gray-200 pb-4">
         <ol className="grid grid-cols-2 gap-2 text-sm font-medium sm:grid-cols-4">
@@ -1279,6 +1405,75 @@ export default function CateringBuilder({
             ========================================================= */}
             {step === 2 && (
               <div className="space-y-8">
+                {/* Step 1 Selections Summary with Images (Above Presentation Section) */}
+                <section className="rounded-2xl border border-gray-200 bg-gray-50 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3">
+                    <div>
+                      <h2 className="text-lg font-bold text-gray-900">
+                        Your Menu & Event Selections
+                      </h2>
+                      <p className="mt-0.5 text-xs text-gray-600">
+                        {rules?.title?.trim() || selectedTier.name.split("–")[0].trim()} •{" "}
+                        <span className="font-semibold text-gray-900">{pax} pax</span> •{" "}
+                        <span className="font-semibold text-gray-900">{eventDate}</span> at{" "}
+                        <span className="font-semibold text-gray-900">{eventTime}</span>
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-800 transition hover:border-black"
+                    >
+                      Edit Step 1
+                    </button>
+                  </div>
+
+                  {resolvedMenuSelections.length > 0 ? (
+                    <div className="mt-4 space-y-5">
+                      {resolvedMenuSelections.map((group) => (
+                        <div key={group.sectionId}>
+                          <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-gray-500">
+                            {group.title}
+                          </p>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                            {group.richItems.map((item) => (
+                              <div
+                                key={item.title}
+                                className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-2.5 shadow-2xs"
+                              >
+                                {item.imageUrl ? (
+                                  <img
+                                    src={item.imageUrl}
+                                    alt={item.title}
+                                    loading="lazy"
+                                    className="h-14 w-14 shrink-0 rounded-lg object-cover bg-gray-100"
+                                  />
+                                ) : (
+                                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-[10px] text-gray-400">
+                                    No Image
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <p className="line-clamp-2 text-sm font-medium text-gray-900">
+                                    {item.title}
+                                  </p>
+                                  <span className="mt-0.5 inline-block text-[11px] font-semibold text-emerald-600">
+                                    ✓ Selected
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-gray-600">
+                      Chef-curated spread included for {pax} guests (no individual item selection required).
+                    </p>
+                  )}
+                </section>
                 <section>
                   <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
                     <div>
@@ -2228,6 +2423,39 @@ export default function CateringBuilder({
                       : "Select Table Presentation"}
                   </button>
                 )}
+
+                {/* Sidebar Step 3 CTA */}
+                {step === 3 &&
+                  (showLoggedInUI ? (
+                    <button
+                      type="button"
+                      disabled={!isStep3AddressValid || loading}
+                      onClick={() => handleProceedToPayment(false)}
+                      className="w-full cursor-pointer rounded-lg bg-emerald-600 px-6 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+                    >
+                      {loading ? "Preparing Payment..." : "Proceed to Payment →"}
+                    </button>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={handleLoginAtStep3}
+                        className="w-full cursor-pointer rounded-lg border border-black bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:border-gray-300 disabled:text-gray-400"
+                      >
+                        {loading ? "Redirecting..." : "Log In & Pay"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!isStep3AddressValid || loading}
+                        onClick={() => handleProceedToPayment(true)}
+                        className="w-full cursor-pointer rounded-lg bg-black px-4 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300"
+                      >
+                        {loading ? "Creating Checkout..." : "Pay as Guest →"}
+                      </button>
+                    </div>
+                  ))
+                }
               </div>
             </div>
           </aside>
@@ -2271,12 +2499,14 @@ export default function CateringBuilder({
             )}
 
             <div className="mt-8 flex justify-center gap-3">
-              <a
+              {isLoggedIn && (
+                <a
                 href="/account"
                 className="rounded-lg border border-gray-300 bg-white px-6 py-3 text-sm font-semibold text-gray-900 transition hover:border-black"
               >
                 View My Loyalty Points
               </a>
+              )}
               <a
                 href="/catering"
                 className="rounded-lg bg-black px-6 py-3 text-sm font-semibold text-white transition hover:bg-gray-800"

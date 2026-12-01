@@ -91,7 +91,7 @@ export default async function DynamicCateringMenuPage({
   return (
     <main className="py-10">
       <Hero />
-      <div className="mx-auto max-w-4xl px-6">
+      <div className="mx-auto max-w-site px-6">
         <Link
           href="/catering"
           className="text-sm font-medium text-gray-500 hover:text-black"

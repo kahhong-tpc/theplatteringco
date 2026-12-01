@@ -1,4 +1,3 @@
-import { wixClient } from "@/lib/wixClient";
 import { getServerWixClient } from "@/lib/wixClientServer";
 
 export interface MenuDishItem {
@@ -212,15 +211,31 @@ export function getCategoryCoverUrl(category: any): string | undefined {
   return match ? `https://static.wixstatic.com/media/${match[1]}` : undefined;
 }
 
+
+const CATERING_PREFIX = "[Catering]";
+
 /**
- * Fetches all visible Wix Store Categories (Collections) for the central /catering hub.
+ * Fetches all visible Wix Store Categories prefixed with "[Catering]" for /catering.
  */
 export async function getCateringCategories(client?: any) {
   const activeClient = client || (await getServerWixClient());
   const res = await activeClient.collections.queryCollections().find();
-  return res.items.filter(
-    (col: any) => col.slug !== "all-products" && col.visible !== false
-  );
+
+  return (res.items || [])
+    .filter(
+      (col: any) =>
+        col.slug !== "all-products" &&
+        col.visible !== false &&
+        String(col.name || "")
+          .trim()
+          .toLowerCase()
+          .startsWith(CATERING_PREFIX.toLowerCase())
+    )
+    .map((col: any) => ({
+      ...col,
+      // Strip "[Catering] " so UI cards and headings display clean titles (e.g., "Canape")
+      name: String(col.name).replace(/^\[Catering\]\s*/i, "").trim(),
+    }));
 }
 
 /**
@@ -251,10 +266,25 @@ export async function getCateringMenuBySlug(
     throw err;
   }
 
-  const category = colRes?.collection;
-  if (!category) {
+  const rawCategory = colRes?.collection;
+  if (!rawCategory) {
     return null;
   }
+
+  // Reject "[Delivery]" slugs if someone manually types a delivery slug under /catering/[slug]
+  if (
+    String(rawCategory.name || "")
+      .trim()
+      .toLowerCase()
+      .startsWith("[delivery]")
+  ) {
+    return null;
+  }
+
+  const category = {
+    ...rawCategory,
+    name: String(rawCategory.name || "").replace(/^\[Catering\]\s*/i, "").trim(),
+  };
 
   // Fetch Store products + CMS collections in parallel.
   // `.include("products")` populates the Stores/Products reference on CateringTiers.

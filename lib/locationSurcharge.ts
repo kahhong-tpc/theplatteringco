@@ -1,52 +1,57 @@
+// lib/locationSurcharge.ts
+export interface LocationCoordinates {
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  address?: string;
+}
+
 export interface LocationSurchargeResult {
   amount: number;
   label: string;
 }
 
-// +$70: Jurong Island, Tuas
-const TIER_70_SECTORS = new Set([
-  "62", // Jurong Island, Tuas (West)
-  "63", // Tuas
-]);
+// +$10: CBD / Central / Orchard / Tanglin
+const TIER_10_SECTORS: Record<string, string> = {
+  "01": "Raffles Place & Marina",
+  "02": "Raffles Place & Marina",
+  "03": "Raffles Place & Marina",
+  "04": "Raffles Place & Marina",
+  "05": "Raffles Place & Marina",
+  "06": "Raffles Place & Marina",
+  "07": "Tanjong Pagar",
+  "08": "Tanjong Pagar",
+  "17": "City Hall & Beach Road",
+  "18": "Bugis & Golden Mile",
+  "19": "Bugis & Golden Mile",
+  "22": "Orchard & River Valley",
+  "23": "Orchard & River Valley",
+  "24": "Tanglin",
+};
 
-// +$60: Jurong, Sembawang, Canberra, Admiralty, Senoko, Sentosa, Changi Airport
-const TIER_60_SECTORS = new Set([
-  "60", // Jurong East
-  "61", // Jurong West / Boon Lay
-  "64", // Jurong West
-  "73", // Kranji, Woodgrove, Admiralty
-  "75", // Yishun, Sembawang, Canberra, Senoko
-  "76", // Yishun, Canberra
-  "81", // Changi Airport, Changi
-]);
+// +$20: Jurong and Tuas
+const TIER_20_SECTORS = new Set(["62", "63"]);
 
-// +$50: Tanjong Pagar, Raffles Place, Shenton Way, Robinson Road, Outram Park,
-//       Telok Ayer, Clarke Quay, River Valley, Suntec, City Hall, Marina Bay,
-//       Orchard, Somerset, Bugis, Chinatown, Dhoby Ghaut, HarbourFront, Newton, Novena, Little India
-const TIER_50_SECTORS = new Set([
-  "01", // Raffles Place, Cecil, Marina Bay
-  "02", // Anson, Tanjong Pagar
-  "03", // Queenstown, Tiong Bahru / Outram
-  "04", // Telok Blangah, HarbourFront
-  "05", // Chinatown / Upper Cross St / Outram
-  "06", // High Street, City Hall, Telok Ayer
-  "07", // Middle Road, Golden Mile, Bugis
-  "08", // Little India, Farrer Park, Outram Park
-  "17", // High Street, City Hall, Clarke Quay
-  "18", // Middle Road, Bugis, Suntec
-  "19", // Middle Road, Bugis
-  "20", // Little India
-  "21", // Little India
-  "22", // Orchard, Cairnhill, River Valley
-  "23", // Orchard, River Valley, Somerset, Dhoby Ghaut
-  "24", // Tanglin, River Valley
-  "28", // Novena, Thomson
-  "29", // Novena, Thomson
-  "30", // Novena, Thomson, Newton
-]);
+/**
+ * Checks if WGS84 coordinates (from OneMap LATITUDE / LONGITUDE) fall inside Sentosa Island.
+ * Sentosa Island sits south of Keppel Harbour (~1.2615°N) between 103.805°E and 103.855°E.
+ */
+export function isSentosaCoordinate(
+  latitude?: number | string | null,
+  longitude?: number | string | null
+): boolean {
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) {
+    return false;
+  }
+
+  return lat >= 1.235 && lat <= 1.2615 && lng >= 103.805 && lng <= 103.855;
+}
 
 export function getLocationSurcharge(
-  postalCode: string
+  postalCode: string,
+  coords?: LocationCoordinates
 ): LocationSurchargeResult {
   const cleaned = postalCode.replace(/\D/g, "");
   if (cleaned.length < 2) {
@@ -55,41 +60,45 @@ export function getLocationSurcharge(
 
   const sector = cleaned.slice(0, 2);
 
-  // 1. +$70: Jurong Island, Tuas
-  if (TIER_70_SECTORS.has(sector)) {
-    return {
-      amount: 70,
-      label: "Location Surcharge (Jurong Island / Tuas)",
-    };
-  }
-
-  // 2. Sector 09 split: Sentosa (098xxx) = +$60, HarbourFront (099xxx / 090-097) = +$50
+  // 1. +$40: Sentosa (Sector 09 + OneMap coordinate check)
   if (sector === "09") {
-    if (cleaned.startsWith("098")) {
+    const hasValidCoords =
+      coords?.latitude !== undefined &&
+      coords?.latitude !== null &&
+      coords?.latitude !== "" &&
+      coords?.longitude !== undefined &&
+      coords?.longitude !== null &&
+      coords?.longitude !== "";
+
+    const inSentosa = hasValidCoords
+      ? isSentosaCoordinate(coords.latitude, coords.longitude)
+      : cleaned.startsWith("098") ||
+        Boolean(coords?.address?.toUpperCase().includes("SENTOSA"));
+
+    if (inSentosa) {
       return {
-        amount: 60,
+        amount: 40,
         label: "Location Surcharge (Sentosa)",
       };
     }
+
+    // Mainland HarbourFront / Telok Blangah (09xxxx outside Sentosa) has $0 surcharge
+    return { amount: 0, label: "" };
+  }
+
+  // 2. +$20: Jurong and Tuas (62 - 63)
+  if (TIER_20_SECTORS.has(sector)) {
     return {
-      amount: 50,
-      label: "Location Surcharge (HarbourFront)",
+      amount: 20,
+      label: "Location Surcharge (Jurong & Tuas)",
     };
   }
 
-  // 3. +$60: Jurong, Sembawang, Canberra, Admiralty, Senoko, Changi Airport
-  if (TIER_60_SECTORS.has(sector)) {
+  // 3. +$10: Central / CBD / Orchard / Tanglin
+  if (TIER_10_SECTORS[sector]) {
     return {
-      amount: 60,
-      label: "Location Surcharge (Outer / Airport / Sentosa)",
-    };
-  }
-
-  // 4. +$50: CBD / Central / Orchard / Novena / Little India
-  if (TIER_50_SECTORS.has(sector)) {
-    return {
-      amount: 50,
-      label: "Location Surcharge (CBD / Central)",
+      amount: 10,
+      label: `Location Surcharge (${TIER_10_SECTORS[sector]})`,
     };
   }
 

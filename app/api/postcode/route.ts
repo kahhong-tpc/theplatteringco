@@ -68,7 +68,7 @@ async function getOneMapToken(forceRefresh = false): Promise<string | null> {
 
 async function queryOneMap(postal: string, token: string) {
   return fetch(
-    `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${postal}&returnGeom=N&getAddrDetails=Y&pageNum=1`,
+    `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${postal}&returnGeom=Y&getAddrDetails=Y&pageNum=1`,
     {
       headers: {
         Accept: "application/json",
@@ -147,6 +147,8 @@ export async function GET(req: NextRequest) {
       postalCode: match.POSTAL || postal,
       streetAddress: formattedStreet,
       building,
+      latitude: match.LATITUDE ?? null,
+      longitude: match.LONGITUDE ?? null,
     });
   } catch (err) {
     console.error("[postcode] Unexpected lookup error:", err);

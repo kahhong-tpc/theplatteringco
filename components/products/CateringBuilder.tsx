@@ -64,6 +64,11 @@ function formatLocalDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function stripCmsTag(text?: string): string {
+  if (!text) return "";
+  return text.replace(/\s*\{[^}]*\}\s*/g, " ").trim();
+}
+
 function resolveWixImageUrl(rawImage: unknown): string {
   if (!rawImage) return "";
 
@@ -211,19 +216,48 @@ export default function CateringBuilder({
   );
 
   // Step 3 State: Delivery Address, Contact & Payment Mode
-  const [contactName, setContactName] = useState<string>("");
-  const [contactEmail, setContactEmail] = useState<string>("");
-  const [contactPhone, setContactPhone] = useState<string>("");
-  const [addressLine1, setAddressLine1] = useState<string>("");
-  const [unitNumber, setUnitNumber] = useState<string>("");
+  //Group 1 - Delivery
   const [postalCode, setPostalCode] = useState<string>("");
+  const [addressLine1, setAddressLine1] = useState<string>(""); // Street Address*
+  const [buildingName, setBuildingName] = useState<string>(""); // Building
+  const [unitNumber, setUnitNumber] = useState<string>("");     // Unit or room
+  const [isYachtEvent, setIsYachtEvent] = useState<boolean>(false);
+  const [hasLiftLanding, setHasLiftLanding] = useState<boolean>(true);
+  const [stairFlights, setStairFlights] = useState<number>(1);
+
+  // Group 2 - Site Contacts
+  const [contact1Title, setContact1Title] = useState<string>("Mr");
+  const [contactName, setContactName] = useState<string>("");   // Contact 1 Name*
+  const [contactEmail, setContactEmail] = useState<string>(""); // Contact Email* (needed for Cart V2 & receipts)
+  const [contact1CountryCode, setContact1CountryCode] = useState<string>("+65");
+  const [contactPhone, setContactPhone] = useState<string>(""); // Contact 1 Mobile*
+
+  const [contact2Title, setContact2Title] = useState<string>("Mr");
+  const [contact2Name, setContact2Name] = useState<string>("");
+  const [contact2CountryCode, setContact2CountryCode] = useState<string>("+65");
+  const [contact2Phone, setContact2Phone] = useState<string>("");
   const [deliveryNotes, setDeliveryNotes] = useState<string>("");
+
+  // Group 3 - Billing
+  const [billingSameAsDelivery, setBillingSameAsDelivery] = useState<boolean>(true);
+  const [billingPostalCode, setBillingPostalCode] = useState<string>("");
+  const [billingAddressLine1, setBillingAddressLine1] = useState<string>("");
+  const [billingBuildingName, setBillingBuildingName] = useState<string>("");
+  const [billingUnitNumber, setBillingUnitNumber] = useState<string>("");
+
+  // Group 4 - Payment Method
+  const [paymentMethod, setPaymentMethod] = useState<"card" | "paynow">("card");
+
   const [lookingUpPostal, setLookingUpPostal] = useState<boolean>(false);
   const [postalError, setPostalError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string>("");
   const [hasMounted, setHasMounted] = useState(false);
-
+  const [postalCoords, setPostalCoords] = useState<{
+    latitude?: string;
+    longitude?: string;
+    address?: string;
+  } | null>(null);
   
 
   // Step 4 Loyalty Award Feedback State
@@ -453,6 +487,7 @@ export default function CateringBuilder({
     const cleaned = postalCode.replace(/\D/g, "");
     if (cleaned.length !== 6) {
       setPostalError("");
+      setPostalCoords(null);
       return;
     }
 
@@ -470,15 +505,26 @@ export default function CateringBuilder({
 
         if (!res.ok) {
           setPostalError(data.error || "Postal code not found.");
+          setPostalCoords(null);
           return;
         }
 
         if (data.streetAddress) {
           setAddressLine1(data.streetAddress);
         }
+        if (data.building) {
+          setBuildingName(data.building);
+        }
+
+        setPostalCoords({
+          latitude: data.latitude ?? data.LATITUDE ?? null,
+          longitude: data.longitude ?? data.LONGITUDE ?? null,
+          address: data.streetAddress || data.ADDRESS || "",
+        });
       } catch (err: any) {
         if (err.name !== "AbortError") {
           setPostalError("Could not auto-fill address. Please enter manually.");
+          setPostalCoords(null);
         }
       } finally {
         setLookingUpPostal(false);
@@ -754,12 +800,13 @@ export default function CateringBuilder({
     presentations.length === 0 || Boolean(activePresentation);
 
   // Step 3 Validation
-  const isStep3AddressValid =
-    contactName.trim().length > 0 &&
-    contactEmail.includes("@") &&
-    contactPhone.trim().length >= 8 &&
-    addressLine1.trim().length > 0 &&
-    postalCode.trim().length >= 5;
+  const isBillingValid =
+    billingSameAsDelivery ||
+    (billingPostalCode.trim().length === 6 &&
+      billingAddressLine1.trim().length > 0);
+
+  const isStairsValid =
+    hasLiftLanding || (Number.isFinite(stairFlights) && stairFlights >= 1);
 
   // Pricing Calculations
   const baseUnitPrice = Number(selectedTier?.priceData?.price || 0);
@@ -784,20 +831,31 @@ export default function CateringBuilder({
   );
 
   const locationSurcharge = useMemo(
-    () => getLocationSurcharge(postalCode),
-    [postalCode]
+    () => getLocationSurcharge(postalCode, postalCoords || undefined),
+    [postalCode, postalCoords]
   );
 
-  // Singapore F&B Standard: 10% Service Charge, then 9% GST on (Subtotal + Service Charge)
+  const yachtSurcharge = isYachtEvent ? 120 : 0;
+  const effectiveStairFlights = !hasLiftLanding
+    ? Math.max(1, Number(stairFlights) || 1)
+    : 0;
+  const stairsSurcharge = effectiveStairFlights * 50;
+
+  // Singapore F&B Standard: 10% Service Charge, then 9% GST on (Subtotal + Delivery + Service Charge)
   const baseDeliveryFee = DELIVERY_TEARDOWN_FEE;
-  const deliveryFee = baseDeliveryFee + locationSurcharge.amount;
+  const deliveryFee =
+    baseDeliveryFee +
+    locationSurcharge.amount +
+    yachtSurcharge +
+    stairsSurcharge;
+
   const preTaxSubtotal =
     packageSubtotal +
     presentationPrice +
     legacyAddOnsSubtotal +
     cmsAddOnsSubtotal;
 
-  const serviceCharge = Number(((preTaxSubtotal + deliveryFee) * 0.1 ).toFixed(2));
+  const serviceCharge = Number(((preTaxSubtotal + deliveryFee) * 0.1).toFixed(2));
   const gstAmount = Number(
     ((preTaxSubtotal + serviceCharge + deliveryFee) * 0.09).toFixed(2)
   );
@@ -805,19 +863,68 @@ export default function CateringBuilder({
     (preTaxSubtotal + serviceCharge + deliveryFee + gstAmount).toFixed(2)
   );
 
-  const minEventDate = useMemo(() => {
-    const sgTodayStr = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Singapore",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+  // Synced Billing Values (mirrors Delivery live when checked)
+  const displayedBillingPostal = billingSameAsDelivery
+    ? postalCode
+    : billingPostalCode;
+  const displayedBillingStreet = billingSameAsDelivery
+    ? addressLine1
+    : billingAddressLine1;
+  const displayedBillingBuilding = billingSameAsDelivery
+    ? buildingName
+    : billingBuildingName;
+  const displayedBillingUnit = billingSameAsDelivery
+    ? unitNumber
+    : billingUnitNumber;
 
-    const [y, m, d] = sgTodayStr.split("-").map(Number);
-    return new Date(Date.UTC(y, m - 1, d + 3)).toISOString().slice(0, 10);
-  }, []);
+  // Step 3 Missing Fields Tracker (drives validation & disabled button label)
+  const missingStep3Fields = useMemo(() => {
+    const missing: string[] = [];
 
-  // Step 3 Login: Save current draft & redirect to Wix OAuth (no address required yet)
+    if (postalCode.trim().length !== 6) missing.push("Delivery Postal Code");
+    if (!addressLine1.trim()) missing.push("Street Address");
+    if (!hasLiftLanding && (!Number.isFinite(stairFlights) || stairFlights < 1)) {
+      missing.push("Flights of Stairs");
+    }
+    if (!contactName.trim()) missing.push("Contact 1 Name");
+    if (contactPhone.trim().length < 8) missing.push("Contact 1 Mobile");
+    if (!contactEmail.includes("@")) missing.push("Email Address");
+
+    if (!billingSameAsDelivery) {
+      if (billingPostalCode.trim().length !== 6) {
+        missing.push("Billing Postal Code");
+      }
+      if (!billingAddressLine1.trim()) {
+        missing.push("Billing Street Address");
+      }
+    }
+
+    return missing;
+  }, [
+    postalCode,
+    addressLine1,
+    hasLiftLanding,
+    stairFlights,
+    contactName,
+    contactPhone,
+    contactEmail,
+    billingSameAsDelivery,
+    billingPostalCode,
+    billingAddressLine1,
+  ]);
+
+  const isStep3AddressValid = missingStep3Fields.length === 0;
+
+  const step3BlockedLabel =
+    missingStep3Fields.length > 0
+      ? `Complete ${missingStep3Fields.slice(0, 2).join(", ")}${
+          missingStep3Fields.length > 2
+            ? ` (+${missingStep3Fields.length - 2} more)`
+            : ""
+        }`
+      : "";
+
+  // Step 3 Login: Save full Step 1–3 draft & redirect to Wix OAuth
   const handleLoginAtStep3 = async () => {
     if (!isStep1Complete || !selectedTier) return;
     setLoading(true);
@@ -842,13 +949,29 @@ export default function CateringBuilder({
           menuSelections: resolvedMenuSelections,
           eventDate,
           eventTime,
-          contactName,
-          contactEmail,
-          contactPhone,
           postalCode,
           addressLine1,
+          buildingName,
           unitNumber,
+          isYachtEvent,
+          hasLiftLanding,
+          stairFlights,
+          contact1Title,
+          contactName,
+          contactEmail,
+          contact1CountryCode,
+          contactPhone,
+          contact2Title,
+          contact2Name,
+          contact2CountryCode,
+          contact2Phone,
           deliveryNotes,
+          billingSameAsDelivery,
+          billingPostalCode,
+          billingAddressLine1,
+          billingBuildingName,
+          billingUnitNumber,
+          paymentMethod,
           subtotal: preTaxSubtotal,
           serviceCharge,
           deliveryFee,
@@ -870,7 +993,36 @@ export default function CateringBuilder({
 
   // Step 3 -> Step 4: Create Direct Checkout & Redirect to Wix Payment
   const handleProceedToPayment = async (asGuest: boolean) => {
-    
+    const formattedContact1Name = `${contact1Title} ${contactName.trim()}`.trim();
+      const [firstName, ...restName] = formattedContact1Name.split(" ");
+      const lastName = restName.join(" ") || "-";
+
+      const formattedContact1Phone = `${contact1CountryCode}${contactPhone
+        .trim()
+        .replace(/^0+/, "")}`;
+
+      const fullStreetAddress = [
+        addressLine1.trim(),
+        buildingName.trim(),
+        unitNumber.trim(),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const billingStreetAddress = billingSameAsDelivery
+        ? fullStreetAddress
+        : [
+            billingAddressLine1.trim(),
+            billingBuildingName.trim(),
+            billingUnitNumber.trim(),
+          ]
+            .filter(Boolean)
+            .join(", ");
+
+      const effectiveBillingPostal = billingSameAsDelivery
+        ? postalCode.trim()
+        : billingPostalCode.trim();
+
     if (!isStep1Complete || !isStep3AddressValid || !selectedTier) return;
     setLoading(true);
     setCheckoutError("");
@@ -1258,7 +1410,7 @@ export default function CateringBuilder({
                     <section key={section._id}>
                       <div className="mb-3 flex items-center justify-between gap-4">
                         <div>
-                          <h2 className="text-xl font-bold">{section.title}</h2>
+                          <h2 className="text-xl font-bold">{stripCmsTag(section.title)}</h2>
                           {section.description && (
                             <p className="mt-0.5 text-sm text-gray-500">
                               {section.description}
@@ -1643,216 +1795,492 @@ export default function CateringBuilder({
             )}
 
             {/* =========================================================
-                STEP 3: DELIVERY ADDRESS, LOGIN VS GUEST & PAYMENT
+                STEP 3: DELIVERY, SITE CONTACTS, BILLING & PAYMENT METHOD
             ========================================================= */}
             {step === 3 && (
               <div className="space-y-6">
-                <section className="rounded-2xl border border-gray-200 p-6">
-                  <h2 className="text-xl font-bold">
-                    Delivery Address & Contact Details
-                  </h2>
-                  <p className="mt-1 text-sm text-gray-600">
-                    Where should our team deliver and set up your catering?
-                  </p>
+                {/* GROUP 1 - DELIVERY */}
+                <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+                  <div className="border-b border-gray-100 pb-3">
+                    <h2 className="text-xl font-bold text-gray-900">
+                      1. Delivery
+                    </h2>
+                    <p className="mt-1 text-sm text-gray-600">
+                      Where should our team deliver and set up your catering?
+                    </p>
+                  </div>
 
-                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {/* First Row: Postal Code* */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Postal code *{" "}
+                      {lookingUpPostal && (
+                        <span className="ml-1 text-xs font-normal text-gray-500">
+                          Looking up...
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="e.g. 098269"
+                      value={postalCode}
+                      onChange={(e) =>
+                        setPostalCode(
+                          e.target.value.replace(/\D/g, "").slice(0, 6)
+                        )
+                      }
+                      className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                    />
+                    {postalError && (
+                      <p className="mt-1 text-xs text-red-600">{postalError}</p>
+                    )}
+                    {locationSurcharge.amount > 0 && (
+                      <p className="mt-1 text-xs font-medium text-amber-700">
+                        +${locationSurcharge.amount.toFixed(2)}{" "}
+                        {locationSurcharge.label} applies
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Second Row: Street Address* */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Street Address *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Auto-fills from postal code (or enter street address)"
+                      value={addressLine1}
+                      onChange={(e) => setAddressLine1(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Third Row: Building & Unit or Room */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Full Name *
+                        Building
                       </label>
                       <input
                         type="text"
-                        required
-                        placeholder="Alex Tan"
-                        value={contactName}
-                        onChange={(e) => setContactName(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        placeholder="Building / Condo / Venue name"
+                        value={buildingName}
+                        onChange={(e) => setBuildingName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
                       />
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Email Address *
+                        Unit or room
                       </label>
                       <input
-                        type="email"
-                        required
-                        placeholder="alex@company.com"
-                        value={contactEmail}
-                        onChange={(e) => setContactEmail(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        type="text"
+                        placeholder="e.g. #12-01 or Ballroom A"
+                        value={unitNumber}
+                        onChange={(e) => setUnitNumber(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
                       />
                     </div>
+                  </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700">
-                        Phone Number *
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="+65 9123 4567"
-                        value={contactPhone}
-                        onChange={(e) => setContactPhone(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                      />
+                  {/* Fourth Row: Is the event on a yacht?* */}
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-sm font-medium text-gray-700">
+                      Is the event on a yacht? *
+                    </label>
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setIsYachtEvent(true)}
+                        className={`cursor-pointer rounded-lg border px-5 py-2 text-sm font-semibold transition ${
+                          isYachtEvent
+                            ? "border-black bg-black text-white"
+                            : "border-gray-300 bg-white text-gray-700 hover:border-gray-400"
+                        }`}
+                      >
+                        Yes (+$120)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsYachtEvent(false)}
+                        className={`cursor-pointer rounded-lg border px-5 py-2 text-sm font-semibold transition ${
+                          !isYachtEvent
+                            ? "border-black bg-black text-white"
+                            : "border-gray-300 bg-white text-gray-700 hover:border-gray-400"
+                        }`}
+                      >
+                        No
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Fifth Row: Does the venue have lift landing?* */}
+                  <div className="space-y-3 pt-1">
+                    <label className="block text-sm font-medium text-gray-700">
+                      Does the venue have lift landing? *
+                    </label>
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setHasLiftLanding(true)}
+                        className={`cursor-pointer rounded-lg border px-5 py-2 text-sm font-semibold transition ${
+                          hasLiftLanding
+                            ? "border-black bg-black text-white"
+                            : "border-gray-300 bg-white text-gray-700 hover:border-gray-400"
+                        }`}
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHasLiftLanding(false)}
+                        className={`cursor-pointer rounded-lg border px-5 py-2 text-sm font-semibold transition ${
+                          !hasLiftLanding
+                            ? "border-black bg-black text-white"
+                            : "border-gray-300 bg-white text-gray-700 hover:border-gray-400"
+                        }`}
+                      >
+                        No, Stairs only
+                      </button>
                     </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700">
-                        Postal Code *{" "}
-                        {lookingUpPostal && (
-                          <span className="ml-1 text-xs font-normal text-gray-500">
-                            Looking up...
+                    {/* Inside Group 1 - Fifth Row: Lift Landing / Stairs */}
+                    {!hasLiftLanding && (
+                      <div className="max-w-sm rounded-lg border border-amber-200 bg-amber-50/60 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-semibold text-gray-800">
+                            Flights of stairs to the setup area *
+                          </label>
+                          <span className="text-xs font-bold text-amber-800">
+                            +$50 / flight (+${stairsSurcharge.toFixed(2)})
                           </span>
-                        )}
+                        </div>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={stairFlights}
+                          onChange={(e) =>
+                            setStairFlights(
+                              Math.max(1, Number(e.target.value) || 1)
+                            )
+                          }
+                          className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold focus:border-black focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* GROUP 2 - SITE CONTACTS */}
+                <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+                  <div className="border-b border-gray-100 pb-3">
+                    <h2 className="text-xl font-bold text-gray-900">
+                      2. Site Contacts
+                    </h2>
+                    <p className="mt-1 text-sm text-gray-600">
+                      Primary and backup points of contact on the event day.
+                    </p>
+                  </div>
+
+                  {/* Contact 1 */}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Contact 1 Name *
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          value={contact1Title}
+                          onChange={(e) => setContact1Title(e.target.value)}
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none"
+                        >
+                          {["Mr", "Ms", "Mrs", "Mdm", "Dr"].map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Alex Tan"
+                          value={contactName}
+                          onChange={(e) => setContactName(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Contact 1 Mobile *
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          value={contact1CountryCode}
+                          onChange={(e) =>
+                            setContact1CountryCode(e.target.value)
+                          }
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none"
+                        >
+                          <option value="+65">+65</option>
+                          <option value="+60">+60</option>
+                          <option value="+62">+62</option>
+                          <option value="+1">+1</option>
+                          <option value="+44">+44</option>
+                        </select>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="9123 4567"
+                          value={contactPhone}
+                          onChange={(e) => setContactPhone(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Email Address* (Required for Order Confirmation & Wix Checkout) */}
+                  <div className="max-w-md">
+                    <label className="block text-sm font-medium text-gray-700">
+                      Email Address *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      placeholder="alex@company.com"
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Contact 2 */}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Contact 2 Name
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          value={contact2Title}
+                          onChange={(e) => setContact2Title(e.target.value)}
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none"
+                        >
+                          {["Mr", "Ms", "Mrs", "Mdm", "Dr"].map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Secondary contact (optional)"
+                          value={contact2Name}
+                          onChange={(e) => setContact2Name(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Contact 2 Mobile
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          value={contact2CountryCode}
+                          onChange={(e) =>
+                            setContact2CountryCode(e.target.value)
+                          }
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none"
+                        >
+                          <option value="+65">+65</option>
+                          <option value="+60">+60</option>
+                          <option value="+62">+62</option>
+                          <option value="+1">+1</option>
+                          <option value="+44">+44</option>
+                        </select>
+                        <input
+                          type="tel"
+                          placeholder="Secondary mobile (optional)"
+                          value={contact2Phone}
+                          onChange={(e) => setContact2Phone(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Notes for our team */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Notes for our team
+                    </label>
+                    <textarea
+                      rows={3}
+                      placeholder="Loading bay instructions, security registration, setup layout notes..."
+                      value={deliveryNotes}
+                      onChange={(e) => setDeliveryNotes(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                    />
+                  </div>
+                </section>
+
+                {/* GROUP 3 - BILLING (Always visible; disabled & synced when checked) */}
+                <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+                  <div className="border-b border-gray-100 pb-3">
+                    <h2 className="text-xl font-bold text-gray-900">
+                      3. Billing
+                    </h2>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-800">
+                    <input
+                      type="checkbox"
+                      checked={billingSameAsDelivery}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setBillingSameAsDelivery(checked);
+                        if (!checked) {
+                          // Pre-populate editable billing fields with current delivery values when unchecked
+                          setBillingPostalCode(postalCode);
+                          setBillingAddressLine1(addressLine1);
+                          setBillingBuildingName(buildingName);
+                          setBillingUnitNumber(unitNumber);
+                        }
+                      }}
+                      className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
+                    />
+                    Billing details are the same as delivery
+                  </label>
+
+                  <div className="space-y-4 pt-1">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Postal code *
                       </label>
                       <input
                         type="text"
                         inputMode="numeric"
                         maxLength={6}
-                        required
-                        placeholder="018956"
-                        value={postalCode}
+                        disabled={billingSameAsDelivery}
+                        placeholder="e.g. 048616"
+                        value={displayedBillingPostal}
                         onChange={(e) =>
-                          setPostalCode(e.target.value.replace(/\D/g, ""))
+                          setBillingPostalCode(
+                            e.target.value.replace(/\D/g, "").slice(0, 6)
+                          )
                         }
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                       />
-                      {postalError && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {postalError}
-                        </p>
-                      )}
-                      {locationSurcharge.amount > 0 && (
-                        <p className="mt-1 text-xs font-medium text-amber-700">
-                          +${locationSurcharge.amount.toFixed(2)} {locationSurcharge.label} applies
-                        </p>
-                      )}
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Unit / Floor (Optional)
+                        Street Address *
                       </label>
                       <input
                         type="text"
-                        placeholder="#12-01"
-                        value={unitNumber}
-                        onChange={(e) => setUnitNumber(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        disabled={billingSameAsDelivery}
+                        placeholder="Billing street address"
+                        value={displayedBillingStreet}
+                        onChange={(e) =>
+                          setBillingAddressLine1(e.target.value)
+                        }
+                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-sm font-medium text-gray-700">
-                        Street & Building Address *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Auto-fills from postal code (or type manually)"
-                        value={addressLine1}
-                        onChange={(e) => setAddressLine1(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-sm font-medium text-gray-700">
-                        Loading Bay / Lift Access Notes (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g., Register at B1 security counter, service lift B"
-                        value={deliveryNotes}
-                        onChange={(e) => setDeliveryNotes(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                      />
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700">
+                          Building
+                        </label>
+                        <input
+                          type="text"
+                          disabled={billingSameAsDelivery}
+                          placeholder="Building name"
+                          value={displayedBillingBuilding}
+                          onChange={(e) =>
+                            setBillingBuildingName(e.target.value)
+                          }
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700">
+                          Unit or room
+                        </label>
+                        <input
+                          type="text"
+                          disabled={billingSameAsDelivery}
+                          placeholder="e.g. #10-01"
+                          value={displayedBillingUnit}
+                          onChange={(e) =>
+                            setBillingUnitNumber(e.target.value)
+                          }
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        />
+                      </div>
                     </div>
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-gray-200 p-6">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-lg font-bold">Order Summary</h3>
-                    <div className="flex gap-3 text-xs font-medium">
-                      <button
-                        type="button"
-                        onClick={() => setStep(1)}
-                        className="cursor-pointer underline hover:text-black"
-                      >
-                        Edit Step 1 (Menu)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStep(2)}
-                        className="cursor-pointer underline hover:text-black"
-                      >
-                        Edit Step 2 (Styling)
-                      </button>
-                    </div>
+                {/* GROUP 4 - PAYMENT METHOD */}
+                <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+                  <div className="border-b border-gray-100 pb-3">
+                    <h2 className="text-xl font-bold text-gray-900">
+                      4. Payment Method
+                    </h2>
                   </div>
 
-                  <dl className="mt-4 space-y-2 text-sm">
-                    <div className="flex justify-between">
-                      <dt className="text-gray-500">
-                        {selectedTier.name} ({pax} pax)
-                      </dt>
-                      <dd className="font-semibold">
-                        ${packageSubtotal.toFixed(2)}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-gray-500">Event Date & Time</dt>
-                      <dd className="font-medium">
-                        {eventDate} at {eventTime}
-                      </dd>
-                    </div>
-                    {activePresentation && (
-                      <div className="flex justify-between">
-                        <dt className="text-gray-500">
-                          Table Presentation: {activePresentation.title} ({pax}{" "}
-                          pax)
-                        </dt>
-                        <dd className="font-medium">
-                          {presentationPrice === 0
-                            ? "Complimentary"
-                            : `$${presentationPrice.toFixed(2)}`}
-                        </dd>
-                      </div>
-                    )}
-                    {resolvedSelectedAddOns.map((item) => (
-                      <div key={item.optionId} className="flex justify-between">
-                        <dt className="text-gray-500">
-                          {item.groupTitle} – {item.optionTitle}
-                          {item.pickedDetails ? ` (${item.pickedDetails})` : ""}
-                          {item.pricingType === "per_pax"
-                            ? ` (${pax} pax)`
-                            : ""}
-                        </dt>
-                        <dd className="font-medium">
-                          ${item.lineTotal.toFixed(2)}
-                        </dd>
-                      </div>
-                    ))}
-                    {legacyActiveAddOns.map((item) => (
-                      <div key={item._id} className="flex justify-between">
-                        <dt className="text-gray-500">
-                          {item.name} × {item.quantity}
-                        </dt>
-                        <dd className="font-medium">
-                          ${item.lineTotal.toFixed(2)}
-                        </dd>
-                      </div>
-                    ))}
-                    <div className="flex justify-between border-t border-gray-200 pt-3 text-base font-bold">
-                      <dt>Total Payable</dt>
-                      <dd>${grandTotal.toFixed(2)}</dd>
-                    </div>
-                  </dl>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod("card")}
+                      className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${
+                        paymentMethod === "card"
+                          ? "border-black bg-gray-50 ring-1 ring-black"
+                          : "border-gray-200 hover:border-gray-400"
+                      }`}
+                    >
+                      <span className="text-sm font-bold text-gray-900">
+                        Card
+                      </span>
+                      <span className="mt-1 text-xs text-gray-500">
+                        Pay by credit or debit card
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod("paynow")}
+                      className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${
+                        paymentMethod === "paynow"
+                          ? "border-black bg-gray-50 ring-1 ring-black"
+                          : "border-gray-200 hover:border-gray-400"
+                      }`}
+                    >
+                      <span className="text-sm font-bold text-gray-900">
+                        PayNow
+                      </span>
+                      <span className="mt-1 text-xs text-gray-500">
+                        Scan a QR code with your banking app
+                      </span>
+                    </button>
+                  </div>
                 </section>
 
+                {/* Step 3 Footer Navigation & Checkout Actions */}
                 <section className="rounded-2xl bg-gray-50 p-6">
                   {checkoutError && (
                     <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1880,23 +2308,26 @@ export default function CateringBuilder({
                       </button>
                     </div>
 
-                    {isLoggedIn ? (
+                    {/* Main Step 3 Footer Buttons */}
+                    {showLoggedInUI ? (
                       <button
                         type="button"
                         disabled={!isStep3AddressValid || loading}
                         onClick={() => handleProceedToPayment(false)}
-                        className="cursor-pointer rounded-lg bg-emerald-600 px-6 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+                        className="cursor-pointer rounded-lg bg-emerald-600 px-6 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
                       >
                         {loading
                           ? "Preparing Payment..."
+                          : !isStep3AddressValid
+                          ? step3BlockedLabel
                           : "Proceed to Payment →"}
                       </button>
                     ) : (
                       <div className="flex flex-col gap-3 sm:flex-row">
                         <button
                           type="button"
-                          disabled={!isStep3AddressValid || loading}
-                          onClick={() => handleProceedToPayment(false)}
+                          disabled={loading}
+                          onClick={handleLoginAtStep3}
                           className="cursor-pointer rounded-lg border border-black bg-white px-5 py-3 text-sm font-semibold text-black transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:border-gray-300 disabled:text-gray-400"
                         >
                           {loading ? "Redirecting..." : "Log In & Pay"}
@@ -1905,10 +2336,12 @@ export default function CateringBuilder({
                           type="button"
                           disabled={!isStep3AddressValid || loading}
                           onClick={() => handleProceedToPayment(true)}
-                          className="cursor-pointer rounded-lg bg-black px-6 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300"
+                          className="cursor-pointer rounded-lg bg-black px-6 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
                         >
                           {loading
                             ? "Creating Checkout..."
+                            : !isStep3AddressValid
+                            ? step3BlockedLabel
                             : "Pay as Guest →"}
                         </button>
                       </div>
@@ -2338,6 +2771,25 @@ export default function CateringBuilder({
                     </dd>
                   </div>
                 )}
+                {yachtSurcharge > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-gray-500">Yacht Delivery Surcharge</dt>
+                    <dd className="font-medium text-amber-700">
+                      +${yachtSurcharge.toFixed(2)}
+                    </dd>
+                  </div>
+                )}
+                {stairsSurcharge > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-gray-500">
+                      Stairs Surcharge ({effectiveStairFlights}{" "}
+                      {effectiveStairFlights === 1 ? "flight" : "flights"})
+                    </dt>
+                    <dd className="font-medium text-amber-700">
+                      +${stairsSurcharge.toFixed(2)}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <dt className="text-gray-500">Delivery and Teardown</dt>
                   <dd className="font-medium">
@@ -2431,9 +2883,13 @@ export default function CateringBuilder({
                       type="button"
                       disabled={!isStep3AddressValid || loading}
                       onClick={() => handleProceedToPayment(false)}
-                      className="w-full cursor-pointer rounded-lg bg-emerald-600 px-6 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+                      className="w-full cursor-pointer rounded-lg bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
                     >
-                      {loading ? "Preparing Payment..." : "Proceed to Payment →"}
+                      {loading
+                        ? "Preparing Payment..."
+                        : !isStep3AddressValid
+                        ? step3BlockedLabel
+                        : "Proceed to Payment →"}
                     </button>
                   ) : (
                     <div className="flex flex-col gap-2">
@@ -2449,13 +2905,16 @@ export default function CateringBuilder({
                         type="button"
                         disabled={!isStep3AddressValid || loading}
                         onClick={() => handleProceedToPayment(true)}
-                        className="w-full cursor-pointer rounded-lg bg-black px-4 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300"
+                        className="w-full cursor-pointer rounded-lg bg-black px-4 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
                       >
-                        {loading ? "Creating Checkout..." : "Pay as Guest →"}
+                        {loading
+                          ? "Creating Checkout..."
+                          : !isStep3AddressValid
+                          ? step3BlockedLabel
+                          : "Pay as Guest →"}
                       </button>
                     </div>
-                  ))
-                }
+                  ))}
               </div>
             </div>
           </aside>

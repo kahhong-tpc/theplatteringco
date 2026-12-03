@@ -14,6 +14,16 @@ export interface BlackoutDateRule {
   reason?: string;
 }
 
+export interface ProductPurchaseOption {
+  id: string;
+  label: string;
+  price: number;
+  formattedPrice: string;
+  inStock?: boolean;
+  images?: string[]; // Add this line
+  description?: string;
+}
+
 export interface DeliveryProduct {
   id: string;
   slug: string;
@@ -22,10 +32,12 @@ export interface DeliveryProduct {
   price: number;
   formattedPrice: string;
   imageUrl: string;
+  images: string[];
   sku: string;
   collectionIds: string[];
-  tags: string[]; // Normalized lowercase tags for Format, Dietary, Course filtering
+  tags: string[];
   inStock: boolean;
+  options?: ProductPurchaseOption[];
 }
 
 export interface DeliveryCategorySection {
@@ -119,26 +131,146 @@ function extractProductTags(
   return Array.from(tagSet);
 }
 
+function stripHtml(html?: string): string {
+  if (!html) return "";
+  return html
+    .replace(/<\/(p|div|li|br)\s*>/gi, "\n") // preserve paragraph/line breaks
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]*>/g, "") // strip remaining HTML tags (<p>, <span>, etc.)
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function mapStoreProduct(
   p: any,
   collectionNameById: Map<string, string>
 ): DeliveryProduct {
   const numericPrice = Number(p.priceData?.price ?? p.price?.price ?? 0);
+  const mainImageUrl = resolveWixImageUrl(p.media?.mainMedia?.image?.url);
+
+  const mediaItemUrls = Array.isArray(p.media?.items)
+    ? p.media.items
+        .map((m: any) => resolveWixImageUrl(m?.image?.url || m?.url))
+        .filter(Boolean)
+    : [];
+
+  const images = Array.from(
+    new Set([mainImageUrl, ...mediaItemUrls].filter(Boolean))
+  ).slice(0, 5);
+
+  const choiceImagesMap = new Map<string, string[]>();
+  if (Array.isArray(p.productOptions)) {
+    for (const opt of p.productOptions) {
+      if (!Array.isArray(opt?.choices)) continue;
+      for (const choice of opt.choices) {
+        const keys = [choice?.description, choice?.value]
+          .filter(Boolean)
+          .map((s) => String(s).trim().toLowerCase());
+
+        const mainChoiceUrl = resolveWixImageUrl(
+          choice?.media?.mainMedia?.image?.url
+        );
+        const itemChoiceUrls = Array.isArray(choice?.media?.items)
+          ? choice.media.items
+              .map((m: any) => resolveWixImageUrl(m?.image?.url || m?.url))
+              .filter(Boolean)
+          : [];
+
+        const urls = Array.from(
+          new Set([mainChoiceUrl, ...itemChoiceUrls].filter(Boolean))
+        ).slice(0, 5);
+
+        if (urls.length > 0) {
+          for (const k of keys) {
+            choiceImagesMap.set(k, urls);
+          }
+        }
+      }
+    }
+  }
+
+  // Map Wix product variants (e.g., "A la carte", "Set meal")
+  const options: ProductPurchaseOption[] =
+  p.manageVariants && Array.isArray(p.variants)
+    ? p.variants
+        .filter((v: any) => v?.variant?.visible !== false)
+        .map((v: any) => {
+          const choiceValues = v?.choices
+            ? Object.values(v.choices).filter(Boolean).map(String)
+            : [];
+          const label = choiceValues.join(" / ");
+
+          // Check variant-specific media (when uploaded directly in the Variants table)
+          const vMedia = v?.variant?.media || v?.media;
+          const vMainUrl = resolveWixImageUrl(
+            vMedia?.mainMedia?.image?.url || v?.variant?.image?.url
+          );
+          const vItemUrls = Array.isArray(vMedia?.items)
+            ? vMedia.items
+                .map((m: any) => resolveWixImageUrl(m?.image?.url || m?.url))
+                .filter(Boolean)
+            : [];
+
+          // Merge variant-level media + option-choice media
+          const fromChoice = choiceValues.flatMap(
+            (val) => choiceImagesMap.get(val.trim().toLowerCase()) || []
+          );
+
+          const variantImages = Array.from(
+            new Set([vMainUrl, ...vItemUrls, ...fromChoice].filter(Boolean))
+          ).slice(0, 5);
+
+          const variantPrice = Number(
+            v?.variant?.priceData?.price ?? numericPrice
+          );
+          const variantFormattedPrice =
+            v?.variant?.priceData?.formatted?.price ||
+            `S$${variantPrice.toFixed(2)}`;
+
+          const sepMatch = label.match(/\s+[—–-]\s+/);
+          const shortLabel = sepMatch
+            ? label.slice(0, sepMatch.index).trim()
+            : label.trim();
+          const variantDesc = sepMatch
+            ? label.slice((sepMatch.index ?? 0) + sepMatch[0].length).trim()
+            : undefined;
+
+          return {
+            id: String(v._id),
+            label: shortLabel.trim(),
+            description: variantDesc?.trim(),
+            price: variantPrice,
+            formattedPrice: variantFormattedPrice,
+            inStock: v?.stock?.inStock ?? true,
+            images: variantImages.length > 0 ? variantImages : undefined,
+          };
+        })
+        .filter((opt: ProductPurchaseOption) => Boolean(opt.label))
+    : [];
+
   return {
     id: String(p._id),
     slug: String(p.slug || p._id),
     name: String(p.name || "").trim(),
-    description: String(p.description || "").trim(),
+    description: stripHtml(p.description),
     price: numericPrice,
     formattedPrice:
       p.priceData?.formatted?.price ||
       p.price?.formatted?.price ||
       `$${numericPrice.toFixed(2)}`,
-    imageUrl: resolveWixImageUrl(p.media?.mainMedia?.image?.url),
+    imageUrl: mainImageUrl || images[0] || "",
+    images,
     sku: String(p.sku || "").trim(),
     collectionIds: Array.isArray(p.collectionIds) ? p.collectionIds : [],
     tags: extractProductTags(p, collectionNameById),
     inStock: p.stock?.inStock ?? true,
+    options: options.length > 0 ? options : undefined,
   };
 }
 
@@ -261,4 +393,5 @@ export async function getDeliveryProductBySlug(
   const p: any = res.items?.[0];
   if (!p) return null;
   return mapStoreProduct(p, collectionNameById);
+  
 }

@@ -21,7 +21,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={jost.variable}>
-      <body className="min-h-screen bg-white font-sans text-ink">
+      <body className="bg-white font-sans text-ink">
         <BagProvider>
           <AuthProvider>
             <div className="relative">

@@ -14,6 +14,7 @@ import {
 import WheelTimePicker from "@/components/ui/WheelTimePicker";
 import AddToCartButton from "./AddToCartButton";
 import DeliveryOrderSummary from "./DeliveryOrderSummary";
+import { useDeliveryCart } from "@/context/DeliveryCartContext";
 
 const FORMAT_OPTIONS = [
   "Everything",
@@ -65,6 +66,8 @@ export default function DeliveryCatalogClient({
     "format" | "dietary" | "course" | null
   >(null);
   const filtersRef = useRef<HTMLDivElement | null>(null);
+  const { items: cartItems, addItem, updateQuantity, removeItem } = useDeliveryCart();
+  
 
   useEffect(() => {
     const saved = getSavedDeliverySchedule();
@@ -724,16 +727,45 @@ export default function DeliveryCatalogClient({
                   </div>
 
                   <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
-                    {section.items.map((item) => (
-                      <div
-                        key={item.id}
-                        className="group relative flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white transition hover:border-gray-400 hover:shadow-md"
-                      >
-                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-100">
-                          <Link
-                            href={`/delivery/${item.slug}`}
-                            className="block h-full w-full"
-                          >
+                    {section.items.map((item) => {
+                      const cartEntry = cartItems.find((i) => i.productId === item.id);
+                      const selectedQty = cartEntry?.quantity || 0;
+                      const isSelected = selectedQty > 0;
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`group relative flex flex-col overflow-hidden rounded-xl border bg-white transition ${
+                            isSelected
+                              ? "border-black ring-1 ring-black shadow-sm"
+                              : "border-gray-200 hover:border-gray-400 hover:shadow-md"
+                          }`}
+                        >
+                          <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-100">
+                            {/* Selected Tag Badge */}
+                            {isSelected && (
+                              <div className="p-2 absolute flex flex-col justify-between h-full w-full z-20">
+                                <span className="z-10 gap-1 rounded-full bg-black px-2.5 py-1 text-[11px] font-semibold text-white shadow item-start w-max">
+                                  ✓ Selected ({selectedQty})
+                                </span>
+                                <div className="w-full opacity-100 transition duration-200 sm:translate-y-2 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100">
+                                  <Link
+                                      href={`/delivery/${item.slug}`}
+                                      className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black z-10 w-full block text-center mb-2"
+                                    >
+                                      Details
+                                  </Link>
+                                  <button
+                                    type="button"
+                                    aria-label={`Increase quantity of ${item.name}`}
+                                    onClick={() => updateQuantity(item.id, selectedQty + 1)}
+                                    className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black z-10 w-full"
+                                  >
+                                    Add Another
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                             {item.imageUrl ? (
                               <img
                                 src={item.imageUrl}
@@ -745,54 +777,137 @@ export default function DeliveryCatalogClient({
                                 No Image
                               </div>
                             )}
-                          </Link>
-
-                          {/* Hover Actions */}
-                          <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/70 via-black/40 to-transparent p-3 opacity-100 transition duration-200 sm:translate-y-2 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100">
-                            <AddToCartButton
-                              productId={item.id}
-                              inStock={item.inStock}
-                              label="Quick Add"
-                              className="flex-1 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-gray-900 shadow hover:bg-gray-100 disabled:bg-gray-300 disabled:text-gray-500"
-                            />
-                            <Link
+                            {/* <Link
                               href={`/delivery/${item.slug}`}
-                              className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black"
+                              className="block h-full w-full"
                             >
-                              Details
-                            </Link>
-                          </div>
-                        </div>
+                              
+                            </Link> */}
 
-                        <div className="flex flex-1 flex-col justify-between p-4">
-                          <div>
-                            <Link
-                              href={`/delivery/${item.slug}`}
-                              className="font-medium text-gray-900 hover:underline"
-                            >
-                              {item.name}
-                            </Link>
-                            {item.sku && (
-                              <p className="mt-0.5 text-xs text-gray-400">
-                                SKU: {item.sku}
-                              </p>
+                            {/* Hover Actions (shown when not yet selected) */}
+                            {!isSelected && (
+                              <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 p-3 opacity-100 transition duration-200 sm:translate-y-2 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100 flex-col">
+                                <Link
+                                  href={`/delivery/${item.slug}`}
+                                  className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black w-full text-center block"
+                                >
+                                  Details
+                                </Link>
+                                <AddToCartButton
+                                  productId={item.id}
+                                  name={item.name}
+                                  price={item.price}
+                                  formattedPrice={item.formattedPrice}
+                                  imageUrl={item.imageUrl}
+                                  slug={item.slug}
+                                  sku={item.sku}
+                                  inStock={item.inStock}
+                                  label="Quick Add"
+                                  className="flex-1 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-gray-900 shadow hover:bg-gray-100 disabled:bg-gray-300 disabled:text-gray-500 w-full"
+                                />
+                              </div>
                             )}
                           </div>
 
-                          <div className="mt-4 flex items-center justify-between">
-                            <span className="text-base font-semibold text-gray-900">
-                              {item.formattedPrice}
-                            </span>
-                            <Link
-                              href={`/delivery/${item.slug}`}
-                              className="text-xs font-medium text-gray-600 hover:text-gray-900"
-                            >
-                              View details →
-                            </Link>
+                          <div className="flex flex-1 flex-col justify-between p-4">
+                            <div>
+                              <Link
+                                href={`/delivery/${item.slug}`}
+                                className="font-medium text-gray-900 hover:underline"
+                              >
+                                {item.name}
+                              </Link>
+                              {item.sku && (
+                                <p className="mt-0.5 text-xs text-gray-400">
+                                  SKU: {item.sku}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="mt-4">
+                              <div className="flex items-center justify-between">
+                                <span className="text-base font-semibold text-gray-900">
+                                  {item.formattedPrice}
+                                </span>
+
+                                {!isSelected && (
+                                  <Link
+                                    href={`/delivery/${item.slug}`}
+                                    className="text-xs font-medium text-gray-600 hover:text-gray-900"
+                                  >
+                                    View details →
+                                  </Link>
+                                )}
+                              </div>
+
+                              {/* Bottom Action Row when Selected: [ - | qty | + ] on left, Bin icon on far right */}
+                              {isSelected && (
+                                <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3">
+                                  <div className="inline-flex items-center rounded-lg border border-black bg-gray-50">
+                                    <button
+                                      type="button"
+                                      aria-label={`Decrease quantity of ${item.name}`}
+                                      onClick={() => updateQuantity(item.id, selectedQty - 1)}
+                                      className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                    >
+                                      −
+                                    </button>
+
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      aria-label={`Quantity of ${item.name}`}
+                                      value={selectedQty}
+                                      onChange={(e) => {
+                                        const parsed = parseInt(e.target.value, 10);
+                                        if (!Number.isNaN(parsed) && parsed >= 1) {
+                                          updateQuantity(item.id, parsed);
+                                        }
+                                      }}
+                                      className="h-8 w-11 border-x border-gray-300 bg-white text-center text-xs font-bold text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                    />
+
+                                    <button
+                                      type="button"
+                                      aria-label={`Increase quantity of ${item.name}`}
+                                      onClick={() => updateQuantity(item.id, selectedQty + 1)}
+                                      className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+
+                                  {/* Trash / Bin Icon Button on Far Right */}
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${item.name} from cart`}
+                                    title="Remove from cart"
+                                    onClick={() => removeItem(item.id)}
+                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <svg
+                                      aria-hidden="true"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="1.8"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="h-4 w-4"
+                                    >
+                                      <path d="M3 6h18" />
+                                      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                                      <path d="M10 11v6M14 11v6" />
+                                    </svg>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               ))}

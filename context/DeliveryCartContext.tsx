@@ -12,7 +12,8 @@ import {
 
 export interface LocalCartItem {
   productId: string;
-  optionLabel?: string; // e.g., "A la carte" | "Set"
+  optionLabel?: string; // e.g., "A la carte" | "Set meal"
+  choices?: Record<string, string>; // e.g., { "Meal Option": "Set meal" }
   name: string;
   price: number;
   formattedPrice: string;
@@ -24,6 +25,7 @@ export interface LocalCartItem {
 
 interface DeliveryCartContextValue {
   items: LocalCartItem[];
+  isLoaded: boolean;
   totalQuantity: number;
   subtotal: number;
   addItem: (item: Omit<LocalCartItem, "quantity">, qty?: number) => void;
@@ -52,18 +54,21 @@ export function DeliveryCartProvider({
   children: React.ReactNode;
 }) {
   const [items, setItems] = useState<LocalCartItem[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed?.savedAt && Date.now() - parsed.savedAt < CART_TTL_MS) {
-        setItems(parsed.items || []);
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.savedAt && Date.now() - parsed.savedAt < CART_TTL_MS) {
+          setItems(parsed.items || []);
+        } else {
+          localStorage.removeItem(STORAGE_KEY);
+        }
       }
     } catch {}
+    setIsLoaded(true);
   }, []);
 
   const addItem = useCallback(
@@ -73,7 +78,7 @@ export function DeliveryCartProvider({
         const updated = existing
           ? prev.map((i) =>
               i.productId === incoming.productId
-                ? { ...i, quantity: i.quantity + qty }
+                ? { ...i, ...incoming, quantity: i.quantity + qty }
                 : i
             )
           : [...prev, { ...incoming, quantity: qty }];
@@ -129,6 +134,7 @@ export function DeliveryCartProvider({
     <DeliveryCartContext.Provider
       value={{
         items,
+        isLoaded,
         totalQuantity,
         subtotal,
         addItem,

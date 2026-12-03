@@ -3,6 +3,7 @@ import { Jost } from "next/font/google";
 import "./globals.css";
 import { BagProvider } from "@/components/providers/BagProvider";
 import { AuthProvider } from "@/context/AuthContext";
+import { DeliveryCartProvider } from "@/context/DeliveryCartContext";
 import SiteChrome from "@/components/layout/SiteChrome";
 import Footer from "@/components/layout/Footer";
 
@@ -25,8 +26,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <BagProvider>
           <AuthProvider>
             <div className="relative">
+              <DeliveryCartProvider>
               <SiteChrome />
               {children}
+              </DeliveryCartProvider>
             </div>
             <Footer />
           </AuthProvider>

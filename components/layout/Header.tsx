@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { BagIcon, HeartIcon, MenuIcon, SearchIcon, UserIcon } from "@/components/ui/Icons";
-import { useBag } from "@/components/providers/BagProvider";
+import { useDeliveryCart } from "@/context/DeliveryCartContext";
 
 interface HeaderProps {
   menuOpen: boolean;
@@ -19,10 +19,11 @@ const iconBtn =
   "relative flex items-center gap-2.5 border-0 bg-transparent py-2.5 text-[13px] tracking-[0.01em] text-inherit cursor-pointer";
 
 export default function Header({ menuOpen, searchOpen, contactOpen, onMenu, onSearch, onContact }: HeaderProps) {
-  const { count } = useBag();
+  const { items } = useDeliveryCart();
+  const count = items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <header className="group fixed bg-white/80 backdrop-blur-sm inset-x-0 top-0 z-30 border-b border-transparent text-ink transition-colors duration-[350ms] hover:border-line hover:bg-white focus-within:border-line focus-within:bg-white fixed">
+    <header className="group fixed inset-x-0 top-0 z-30 border-b border-transparent bg-white/80 text-ink backdrop-blur-sm transition-colors duration-[350ms] hover:border-line hover:bg-white focus-within:border-line focus-within:bg-white">
       <div className="mx-auto grid h-[72px] max-w-site grid-cols-[1fr_auto_1fr] items-center gap-3 px-gutter">
         <div className="flex items-center gap-8">
           <button type="button" onClick={onMenu} aria-expanded={menuOpen} aria-controls="drawer" className={textBtn}>
@@ -50,18 +51,20 @@ export default function Header({ menuOpen, searchOpen, contactOpen, onMenu, onSe
           <button type="button" aria-label="Saved" className={iconBtn}>
             <HeartIcon />
           </button>
-          <Link type="button" aria-label="Account" className={iconBtn} href="/account">
+          <Link aria-label="Account" className={iconBtn} href="/account">
             <UserIcon />
           </Link>
-          <button type="button" aria-label={`Bag, ${count} items`} className={iconBtn}>
+          <Link href="/cart" aria-label={`Bag, ${count} items`} className={iconBtn}>
             <BagIcon />
-            <span
-              aria-hidden="true"
-              className="absolute right-[-6px] top-1 flex h-[13px] min-w-[13px] items-center justify-center rounded-[7px] bg-ink text-[8px] text-white"
-            >
-              {count}
-            </span>
-          </button>
+            {count > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute right-[-6px] top-1 flex h-[13px] min-w-[13px] items-center justify-center rounded-[7px] bg-ink px-1 text-[8px] text-white"
+              >
+                {count}
+              </span>
+            )}
+          </Link>
         </div>
       </div>
     </header>

@@ -15,6 +15,7 @@ import WheelTimePicker from "@/components/ui/WheelTimePicker";
 import AddToCartButton from "./AddToCartButton";
 import DeliveryOrderSummary from "./DeliveryOrderSummary";
 import { useDeliveryCart } from "@/context/DeliveryCartContext";
+import { BinIcon } from "@/components/ui/Icons";
 
 const FORMAT_OPTIONS = [
   "Everything",
@@ -728,9 +729,31 @@ export default function DeliveryCatalogClient({
 
                   <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
                     {section.items.map((item) => {
-                      const cartEntry = cartItems.find((i) => i.productId === item.id);
-                      const selectedQty = cartEntry?.quantity || 0;
+                      const defaultOpt = item.options?.[0];
+                      const effectiveProductId = defaultOpt
+                        ? `${item.id}__${defaultOpt.id}`
+                        : item.id;
+                      const effectiveName = defaultOpt
+                        ? `${item.name} (${defaultOpt.label})`
+                        : item.name;
+                      const effectivePrice = defaultOpt ? defaultOpt.price : item.price;
+                      const effectiveFormattedPrice = defaultOpt
+                        ? defaultOpt.formattedPrice
+                        : item.formattedPrice;
+                      const effectiveImageUrl = defaultOpt?.images?.[0] || item.imageUrl;
+                      const effectiveInStock = defaultOpt
+                        ? defaultOpt.inStock ?? item.inStock
+                        : item.inStock;
+
+                      // Match either exact default option OR any variant of this product added from the detail page
+                      const matchingEntries = cartItems.filter(
+                        (i) => i.productId === item.id || i.productId.startsWith(`${item.id}__`)
+                      );
+                      const selectedQty = matchingEntries.reduce((sum, i) => sum + i.quantity, 0);
                       const isSelected = selectedQty > 0;
+                      // Target the active entry in cart (or default option ID) for +/- and remove buttons
+                      const targetCartProductId =
+                        matchingEntries[0]?.productId || effectiveProductId;
 
                       return (
                         <div
@@ -758,7 +781,23 @@ export default function DeliveryCatalogClient({
                                   <button
                                     type="button"
                                     aria-label={`Increase quantity of ${item.name}`}
-                                    onClick={() => updateQuantity(item.id, selectedQty + 1)}
+                                    onClick={() =>
+                                      addItem(
+                                        {
+                                          productId: targetCartProductId,
+                                          optionLabel: matchingEntries[0]?.optionLabel ?? defaultOpt?.label,
+                                          choices: matchingEntries[0]?.choices ?? defaultOpt?.choices,
+                                          name: matchingEntries[0]?.name ?? effectiveName,
+                                          price: matchingEntries[0]?.price ?? effectivePrice,
+                                          formattedPrice:
+                                            matchingEntries[0]?.formattedPrice ?? effectiveFormattedPrice,
+                                          imageUrl: matchingEntries[0]?.imageUrl ?? effectiveImageUrl,
+                                          slug: item.slug,
+                                          sku: item.sku,
+                                        },
+                                        1
+                                      )
+                                    }
                                     className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black z-10 w-full"
                                   >
                                     Add Another
@@ -794,14 +833,16 @@ export default function DeliveryCatalogClient({
                                   Details
                                 </Link>
                                 <AddToCartButton
-                                  productId={item.id}
-                                  name={item.name}
-                                  price={item.price}
-                                  formattedPrice={item.formattedPrice}
-                                  imageUrl={item.imageUrl}
+                                  productId={effectiveProductId}
+                                  optionLabel={defaultOpt?.label}
+                                  choices={defaultOpt?.choices}
+                                  name={effectiveName}
+                                  price={effectivePrice}
+                                  formattedPrice={effectiveFormattedPrice}
+                                  imageUrl={effectiveImageUrl}
                                   slug={item.slug}
                                   sku={item.sku}
-                                  inStock={item.inStock}
+                                  inStock={effectiveInStock}
                                   label="Quick Add"
                                   className="flex-1 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-gray-900 shadow hover:bg-gray-100 disabled:bg-gray-300 disabled:text-gray-500 w-full"
                                 />
@@ -827,7 +868,7 @@ export default function DeliveryCatalogClient({
                             <div className="mt-4">
                               <div className="flex items-center justify-between">
                                 <span className="text-base font-semibold text-gray-900">
-                                  {item.formattedPrice}
+                                  {effectiveFormattedPrice}
                                 </span>
 
                                 {!isSelected && (
@@ -841,68 +882,54 @@ export default function DeliveryCatalogClient({
                               </div>
 
                               {/* Bottom Action Row when Selected: [ - | qty | + ] on left, Bin icon on far right */}
-                              {isSelected && (
-                                <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3">
-                                  <div className="inline-flex items-center rounded-lg border border-black bg-gray-50">
+                                {isSelected && (
+                                  <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3">
+                                    <div className="inline-flex items-center rounded-lg border border-black bg-gray-50">
+                                      <button
+                                        type="button"
+                                        aria-label={`Decrease quantity of ${item.name}`}
+                                        onClick={() => updateQuantity(targetCartProductId, selectedQty - 1)}
+                                        className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                      >
+                                        −
+                                      </button>
+
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        aria-label={`Quantity of ${item.name}`}
+                                        value={selectedQty}
+                                        onChange={(e) => {
+                                          const parsed = parseInt(e.target.value, 10);
+                                          if (!Number.isNaN(parsed) && parsed >= 1) {
+                                            updateQuantity(targetCartProductId, parsed);
+                                          }
+                                        }}
+                                        className="h-8 w-11 border-x border-gray-300 bg-white text-center text-xs font-bold text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                      />
+
+                                      <button
+                                        type="button"
+                                        aria-label={`Increase quantity of ${item.name}`}
+                                        onClick={() => updateQuantity(targetCartProductId, selectedQty + 1)}
+                                        className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+
+                                    {/* Trash / Bin Icon Button on Far Right */}
                                     <button
                                       type="button"
-                                      aria-label={`Decrease quantity of ${item.name}`}
-                                      onClick={() => updateQuantity(item.id, selectedQty - 1)}
-                                      className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                      aria-label={`Remove ${item.name} from cart`}
+                                      title="Remove from cart"
+                                      onClick={() => removeItem(targetCartProductId)}
+                                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                                     >
-                                      −
-                                    </button>
-
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      aria-label={`Quantity of ${item.name}`}
-                                      value={selectedQty}
-                                      onChange={(e) => {
-                                        const parsed = parseInt(e.target.value, 10);
-                                        if (!Number.isNaN(parsed) && parsed >= 1) {
-                                          updateQuantity(item.id, parsed);
-                                        }
-                                      }}
-                                      className="h-8 w-11 border-x border-gray-300 bg-white text-center text-xs font-bold text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                                    />
-
-                                    <button
-                                      type="button"
-                                      aria-label={`Increase quantity of ${item.name}`}
-                                      onClick={() => updateQuantity(item.id, selectedQty + 1)}
-                                      className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
-                                    >
-                                      +
+                                      < BinIcon size={16} />
                                     </button>
                                   </div>
-
-                                  {/* Trash / Bin Icon Button on Far Right */}
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove ${item.name} from cart`}
-                                    title="Remove from cart"
-                                    onClick={() => removeItem(item.id)}
-                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                                  >
-                                    <svg
-                                      aria-hidden="true"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="1.8"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      className="h-4 w-4"
-                                    >
-                                      <path d="M3 6h18" />
-                                      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-                                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                                      <path d="M10 11v6M14 11v6" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              )}
+                                )}
                             </div>
                           </div>
                         </div>

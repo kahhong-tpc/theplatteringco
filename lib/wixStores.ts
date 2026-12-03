@@ -20,8 +20,9 @@ export interface ProductPurchaseOption {
   price: number;
   formattedPrice: string;
   inStock?: boolean;
-  images?: string[]; // Add this line
+  images?: string[];
   description?: string;
+  choices?: Record<string, string>; // Add this
 }
 
 export interface DeliveryProduct {
@@ -195,64 +196,99 @@ function mapStoreProduct(
     }
   }
 
-  // Map Wix product variants (e.g., "A la carte", "Set meal")
-  const options: ProductPurchaseOption[] =
-  p.manageVariants && Array.isArray(p.variants)
-    ? p.variants
-        .filter((v: any) => v?.variant?.visible !== false)
-        .map((v: any) => {
-          const choiceValues = v?.choices
-            ? Object.values(v.choices).filter(Boolean).map(String)
-            : [];
-          const label = choiceValues.join(" / ");
+  // 1. Variant-managed products (manageVariants === true)
+  const variantOptions: ProductPurchaseOption[] =
+    p.manageVariants && Array.isArray(p.variants)
+      ? p.variants
+          .filter((v: any) => v?.variant?.visible !== false)
+          .map((v: any) => {
+            const choiceValues = v?.choices
+              ? Object.values(v.choices).filter(Boolean).map(String)
+              : [];
+            const label = choiceValues.join(" / ");
 
-          // Check variant-specific media (when uploaded directly in the Variants table)
-          const vMedia = v?.variant?.media || v?.media;
-          const vMainUrl = resolveWixImageUrl(
-            vMedia?.mainMedia?.image?.url || v?.variant?.image?.url
-          );
-          const vItemUrls = Array.isArray(vMedia?.items)
-            ? vMedia.items
-                .map((m: any) => resolveWixImageUrl(m?.image?.url || m?.url))
-                .filter(Boolean)
-            : [];
+            const vMedia = v?.variant?.media || v?.media;
+            const vMainUrl = resolveWixImageUrl(
+              vMedia?.mainMedia?.image?.url || v?.variant?.image?.url
+            );
+            const vItemUrls = Array.isArray(vMedia?.items)
+              ? vMedia.items
+                  .map((m: any) => resolveWixImageUrl(m?.image?.url || m?.url))
+                  .filter(Boolean)
+              : [];
 
-          // Merge variant-level media + option-choice media
-          const fromChoice = choiceValues.flatMap(
-            (val) => choiceImagesMap.get(val.trim().toLowerCase()) || []
-          );
+            const fromChoice = choiceValues.flatMap(
+              (val) => choiceImagesMap.get(val.trim().toLowerCase()) || []
+            );
 
-          const variantImages = Array.from(
-            new Set([vMainUrl, ...vItemUrls, ...fromChoice].filter(Boolean))
-          ).slice(0, 5);
+            const variantImages = Array.from(
+              new Set([vMainUrl, ...vItemUrls, ...fromChoice].filter(Boolean))
+            ).slice(0, 5);
 
-          const variantPrice = Number(
-            v?.variant?.priceData?.price ?? numericPrice
-          );
-          const variantFormattedPrice =
-            v?.variant?.priceData?.formatted?.price ||
-            `S$${variantPrice.toFixed(2)}`;
+            const variantPrice = Number(
+              v?.variant?.priceData?.price ?? numericPrice
+            );
+            const variantFormattedPrice =
+              v?.variant?.priceData?.formatted?.price ||
+              `S$${variantPrice.toFixed(2)}`;
 
-          const sepMatch = label.match(/\s+[—–-]\s+/);
-          const shortLabel = sepMatch
-            ? label.slice(0, sepMatch.index).trim()
-            : label.trim();
-          const variantDesc = sepMatch
-            ? label.slice((sepMatch.index ?? 0) + sepMatch[0].length).trim()
-            : undefined;
+            const sepMatch = label.match(/\s+[—–-]\s+/);
+            const shortLabel = sepMatch
+              ? label.slice(0, sepMatch.index).trim()
+              : label.trim();
+            const variantDesc = sepMatch
+              ? label.slice((sepMatch.index ?? 0) + sepMatch[0].length).trim()
+              : undefined;
 
-          return {
-            id: String(v._id),
-            label: shortLabel.trim(),
-            description: variantDesc?.trim(),
-            price: variantPrice,
-            formattedPrice: variantFormattedPrice,
-            inStock: v?.stock?.inStock ?? true,
-            images: variantImages.length > 0 ? variantImages : undefined,
-          };
-        })
-        .filter((opt: ProductPurchaseOption) => Boolean(opt.label))
-    : [];
+            return {
+              id: String(v._id),
+              label: shortLabel.trim(),
+              description: variantDesc?.trim(),
+              price: variantPrice,
+              formattedPrice: variantFormattedPrice,
+              inStock: v?.stock?.inStock ?? true,
+              images: variantImages.length > 0 ? variantImages : undefined,
+              choices: v?.choices || undefined,
+            };
+          })
+          .filter((opt: ProductPurchaseOption) => Boolean(opt.label))
+      : [];
+
+  // 2. Fallback when product has productOptions but manageVariants is false
+  const choiceOnlyOptions: ProductPurchaseOption[] =
+    variantOptions.length === 0 &&
+    Array.isArray(p.productOptions) &&
+    p.productOptions.length > 0 &&
+    Array.isArray(p.productOptions[0]?.choices)
+      ? p.productOptions[0].choices
+          .filter((c: any) => c?.visible !== false && c?.value)
+          .map((c: any, idx: number) => {
+            const optionName = String(p.productOptions[0].name || "Option");
+            const rawVal = String(c.value).trim();
+            const sepMatch = rawVal.match(/\s+[—–-]\s+/);
+            const shortLabel = sepMatch
+              ? rawVal.slice(0, sepMatch.index).trim()
+              : rawVal;
+            const desc = sepMatch
+              ? rawVal.slice((sepMatch.index ?? 0) + sepMatch[0].length).trim()
+              : undefined;
+
+            return {
+              id: `choice_${idx}_${rawVal}`,
+              label: shortLabel,
+              description: desc,
+              price: numericPrice,
+              formattedPrice:
+                p.priceData?.formatted?.price || `S$${numericPrice.toFixed(2)}`,
+              inStock: c?.inStock ?? true,
+              images: choiceImagesMap.get(rawVal.toLowerCase()),
+              choices: { [optionName]: rawVal },
+            };
+          })
+      : [];
+
+  const options =
+    variantOptions.length > 0 ? variantOptions : choiceOnlyOptions;
 
   return {
     id: String(p._id),

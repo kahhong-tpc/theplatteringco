@@ -1,3 +1,4 @@
+// components/ui/Icons.tsx
 type IconProps = { size?: number; className?: string };
 
 const base = {
@@ -55,5 +56,14 @@ export const ChevronRight = ({ size = 14, className }: IconProps) => (
 export const ChevronLeft = ({ size = 14, className }: IconProps) => (
   <svg width={size} height={size} viewBox="0 0 14 14" className={className} {...base}>
     <path d="M9 2L4 7l5 5" />
+  </svg>
+);
+
+export const BinIcon = ({ size = 18, className }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 18 18" className={className} {...base}>
+    <path d="M2.5 5h13" />
+    <path d="M6.5 5V3.5a1 1 0 011-1h3a1 1 0 011 1V5" />
+    <path d="M4.5 5l.8 10a1 1 0 001 .9h5.4a1 1 0 001-.9l.8-10" />
+    <path d="M7.5 8v5M10.5 8v5" />
   </svg>
 );

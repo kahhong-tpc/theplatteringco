@@ -16,6 +16,8 @@ interface AddToCartButtonProps {
   inStock?: boolean;
   label?: string;
   className?: string;
+  optionLabel?: string; // e.g., "A la carte" | "Set meal"
+  choices?: Record<string, string>; // e.g., { "Meal Option": "Set meal" }
 }
 
 export default function AddToCartButton({
@@ -30,6 +32,8 @@ export default function AddToCartButton({
   inStock = true,
   label = "Add to Cart",
   className = "",
+  optionLabel,
+  choices,
 }: AddToCartButtonProps) {
   const { addItem } = useDeliveryCart();
   const [added, setAdded] = useState(false);

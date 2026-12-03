@@ -61,32 +61,33 @@ export default function DeliveryDetailClient({
       .reduce((sum, i) => sum + i.quantity, 0);
   }, [items, product.id, activeOption]);
 
-  function handleAddToBag() {
-    if (!activeInStock || quantity < 1) return;
+    function handleAddToBag() {
+        if (!activeInStock || quantity < 1) return;
 
-    const displayName = activeOption
-      ? `${product.name} (${activeOption.label})`
-      : product.name;
+        const displayName = activeOption
+        ? `${product.name} (${activeOption.label})`
+        : product.name;
 
-    addItem(
-    {
-        productId: activeOption
-        ? `${product.id}__${activeOption.id}`
-        : product.id,
-        optionLabel: activeOption?.label,
-        name: displayName,
-        price: activePrice,
-        formattedPrice: activeFormattedPrice,
-        imageUrl: galleryImages[0],
-        slug: product.slug,
-        sku: product.sku ?? undefined,
-    },
-    quantity
-    );
+        addItem(
+        {
+            productId: activeOption
+            ? `${product.id}__${activeOption.id}`
+            : product.id,
+            optionLabel: activeOption?.label,
+            choices: activeOption?.choices,
+            name: displayName,
+            price: activePrice,
+            formattedPrice: activeFormattedPrice,
+            imageUrl: galleryImages[0],
+            slug: product.slug,
+            sku: product.sku ?? undefined,
+        },
+        quantity
+        );
 
-    setAddedFeedback(true);
-    setTimeout(() => setAddedFeedback(false), 1400);
-  }
+        setAddedFeedback(true);
+        setTimeout(() => setAddedFeedback(false), 1400);
+    }
 
   return (
     <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12">

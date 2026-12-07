@@ -222,6 +222,8 @@ export default function CheckoutClient() {
     const finalTotal = Number(draft.grandTotal || urlTotal || 0);
 
     async function finalizeStep4() {
+      let earnedPoints = 0;
+
       if ((isLoggedIn || Boolean(resolvedMemberId)) && finalTotal > 0) {
         try {
           const loyaltyRes = await fetch("/api/loyalty/award", {
@@ -238,7 +240,7 @@ export default function CheckoutClient() {
           const loyaltyData = await loyaltyRes.json();
 
           if (loyaltyRes.ok && loyaltyData) {
-            const earnedPoints = Number(
+            earnedPoints = Number(
               loyaltyData.pointsEarned ??
                 loyaltyData.points ??
                 Math.floor(finalTotal)
@@ -253,6 +255,44 @@ export default function CheckoutClient() {
           console.error("Loyalty award error:", err);
         }
       }
+
+      // Persist Delivery Order to Wix CMS + generate & upload Quotation, Invoice & Receipt PDFs
+      if (finalEmail) {
+        try {
+          await fetch("/api/orders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              orderType: "DELIVERY",
+              checkoutId,
+              orderId: checkoutId,
+              memberId: resolvedMemberId,
+              customerName: draft.formattedContact1Name || finalName,
+              customerEmail: finalEmail,
+              customerPhone: draft.formattedContact1Phone || contactPhone,
+              contact2Name: draft.formattedContact2Name || "",
+              contact2Phone: draft.formattedContact2Phone || "",
+              deliveryNotes: draft.deliveryNotes || "",
+              deliveryAddress: draft.fullDeliveryAddress || "",
+              billingAddress: draft.fullBillingAddress || "",
+              deliveryDate: draft.deliveryDate || "",
+              timeSlot: draft.timeSlot || "",
+              items: Array.isArray(draft.items) ? draft.items : [],
+              subtotal: Number(draft.subtotal || 0),
+              deliveryFee: Number(draft.deliveryFee || 0),
+              serviceCharge: Number(draft.serviceCharge || 0),
+              gstAmount: Number(draft.gstAmount || 0),
+              grandTotal: finalTotal,
+              pointsEarned: earnedPoints,
+              paymentMethod:
+                draft.paymentMethod === "paynow" ? "PayNow" : "Credit Card",
+            }),
+          });
+        } catch (err) {
+          console.error("Delivery order recording error:", err);
+        }
+      }
+
       sessionStorage.removeItem(DELIVERY_DRAFT_KEY);
     }
 
@@ -388,6 +428,40 @@ export default function CheckoutClient() {
       : "";
 
   const saveDraftToSession = () => {
+    const formattedContact1Name =
+      `${contact1Title} ${contactName.trim()}`.trim();
+    const formattedContact1Phone = `${contact1CountryCode}${contactPhone
+      .trim()
+      .replace(/^0+/, "")}`;
+    const formattedContact2Name = contact2Name.trim()
+      ? `${contact2Title} ${contact2Name.trim()}`.trim()
+      : "";
+    const formattedContact2Phone = contact2Phone.trim()
+      ? `${contact2CountryCode}${contact2Phone.trim().replace(/^0+/, "")}`
+      : "";
+
+    const fullDeliveryAddress = [
+      addressLine1.trim(),
+      buildingName.trim(),
+      unitNumber.trim(),
+      postalCode.trim() ? `Singapore ${postalCode.trim()}` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+    const fullBillingAddress = billingSameAsDelivery
+      ? fullDeliveryAddress
+      : [
+          billingAddressLine1.trim(),
+          billingBuildingName.trim(),
+          billingUnitNumber.trim(),
+          billingPostalCode.trim()
+            ? `Singapore ${billingPostalCode.trim()}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+
     sessionStorage.setItem(
       DELIVERY_DRAFT_KEY,
       JSON.stringify({
@@ -413,7 +487,22 @@ export default function CheckoutClient() {
         billingAddressLine1,
         billingBuildingName,
         billingUnitNumber,
+        formattedContact1Name,
+        formattedContact1Phone,
+        formattedContact2Name,
+        formattedContact2Phone,
+        fullDeliveryAddress,
+        fullBillingAddress,
         paymentMethod,
+        items: items.map((item) => ({
+          name: item.name,
+          variantTitle:
+            "variantTitle" in item ? (item as any).variantTitle : undefined,
+          choices: "choices" in item ? (item as any).choices : undefined,
+          quantity: item.quantity,
+          unitPrice: item.price,
+          lineTotal: Number((item.price * item.quantity).toFixed(2)),
+        })),
         subtotal: itemsSubtotal,
         deliveryFee: totalDeliveryFee,
         serviceCharge,

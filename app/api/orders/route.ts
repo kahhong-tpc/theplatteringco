@@ -5,11 +5,18 @@ import {
   renderCateringPdfsToBuffers,
   type CateringCmsOrderData,
 } from "@/lib/pdf/CateringDocumentTemplates";
+import {
+  renderDeliveryPdfsToBuffers,
+  type DeliveryCmsOrderData,
+  type DeliveryOrderLineItem,
+} from "@/lib/pdf/DeliveryDocumentTemplates";
 import { uploadPdfToWixMedia } from "@/lib/wixMediaUpload";
 
 export const runtime = "nodejs";
 
-const COLLECTION_ID = "CateringOrders";
+// Change to "DeliveryOrders" if you created a separate CMS collection for delivery
+const CATERING_COLLECTION_ID = "CateringOrders";
+const DELIVERY_COLLECTION_ID = "CateringOrders";
 
 function normalizeMenuSelections(
   raw: any
@@ -25,7 +32,6 @@ function normalizeMenuSelections(
     }
   }
 
-  // Case 1: Stored as an object map, e.g. { "Mains": ["Dish A", "Dish B"], "Sides": ["Dish C"] }
   if (!Array.isArray(parsed) && typeof parsed === "object") {
     return Object.entries(parsed)
       .map(([category, val]) => {
@@ -42,7 +48,6 @@ function normalizeMenuSelections(
       .filter((group) => group.items.length > 0);
   }
 
-  // Case 2: Stored as an array of strings or objects
   if (Array.isArray(parsed)) {
     return parsed
       .map((entry: any) => {
@@ -194,6 +199,34 @@ function normalizeAddOnsSummary(
   return [];
 }
 
+function normalizeDeliveryItems(raw: any): DeliveryOrderLineItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry: any) => {
+      const name = String(entry?.name || entry?.title || "Delivery Item").trim();
+      const qty = Math.max(1, Number(entry?.quantity || 1));
+      const unitPrice = Number(entry?.unitPrice ?? entry?.price ?? 0);
+      const lineTotal = Number(
+        entry?.lineTotal ?? Number((unitPrice * qty).toFixed(2))
+      );
+
+      return {
+        name,
+        variantTitle: entry?.variantTitle
+          ? String(entry.variantTitle).trim()
+          : undefined,
+        choices:
+          entry?.choices && typeof entry.choices === "object"
+            ? entry.choices
+            : undefined,
+        quantity: qty,
+        unitPrice,
+        lineTotal,
+      };
+    })
+    .filter((item) => Boolean(item.name));
+}
+
 // GET /api/orders?email=alex@company.com
 export async function GET(req: NextRequest) {
   try {
@@ -203,21 +236,34 @@ export async function GET(req: NextRequest) {
     }
 
     const res = await wixAdminClient.items
-      .query(COLLECTION_ID)
+      .query(CATERING_COLLECTION_ID)
       .eq("customerEmail", email)
       .descending("_createdDate")
       .limit(100)
       .find();
 
+    // Inside GET /api/orders in app/api/orders/route.ts
     const orders = (res.items || []).map((item: any) => {
       const data = item.data || item;
+      const resolvedOrderType =
+        data.orderType ||
+        (String(data.title || "").toUpperCase().startsWith("DEL-")
+          ? "DELIVERY"
+          : "CATERING");
+
       return {
         _id: item._id,
         _createdDate: item._createdDate,
         ...data,
+        orderType: resolvedOrderType,
         orderId: data.title || data.checkoutId || item._id,
         eventDate: data.eventDate ? String(data.eventDate).slice(0, 10) : "",
-        eventTime: data.eventTime ? String(data.eventTime).slice(0, 5) : "",
+        eventTime:
+          resolvedOrderType === "DELIVERY"
+            ? String(data.eventTime || "")
+            : data.eventTime
+            ? String(data.eventTime).slice(0, 5)
+            : "",
         menuSelections: normalizeMenuSelections(data.menuSelections),
         addOnsSummary: normalizeAddOnsSummary(data.addOnsSummary),
       };
@@ -246,9 +292,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const isDeliveryOrder =
+      body.orderType === "DELIVERY" ||
+      (Array.isArray(body.items) && body.items.length > 0);
+
+    const targetCollection = isDeliveryOrder
+      ? DELIVERY_COLLECTION_ID
+      : CATERING_COLLECTION_ID;
+
     // Prevent duplicate records if Step 4 refreshes
     const existing = await wixAdminClient.items
-      .query(COLLECTION_ID)
+      .query(targetCollection)
       .eq("checkoutId", String(checkoutId))
       .limit(1)
       .find();
@@ -260,14 +314,6 @@ export async function POST(req: NextRequest) {
         order: existing.items[0],
       });
     }
-
-    const normalizedEventDate = body.eventDate
-      ? String(body.eventDate).slice(0, 10)
-      : undefined;
-
-    const normalizedEventTime = body.eventTime
-      ? String(body.eventTime).trim()
-      : undefined;
 
     const orderId = String(body.orderId || checkoutId).trim();
 
@@ -284,8 +330,168 @@ export async function POST(req: NextRequest) {
             year: "numeric",
           });
 
+    // =========================================================================
+    // BRANCH A: REGULAR DELIVERY ORDER
+    // =========================================================================
+    if (isDeliveryOrder) {
+      const normalizedDeliveryDate = body.deliveryDate
+        ? String(body.deliveryDate).slice(0, 10)
+        : "";
+      const normalizedTimeSlot = body.timeSlot
+        ? String(body.timeSlot).trim()
+        : "";
+      const deliveryItems = normalizeDeliveryItems(body.items);
+
+      const recordPayload = {
+        title: orderId,
+        orderType: "DELIVERY",
+        checkoutId: String(checkoutId),
+        memberId: body.memberId ? String(body.memberId).trim() : "",
+        customerEmail: String(customerEmail).trim().toLowerCase(),
+        customerName: body.customerName ? String(body.customerName).trim() : "",
+        customerPhone: body.customerPhone
+          ? String(body.customerPhone).trim()
+          : "",
+        packageTitle:
+          deliveryItems.length === 1
+            ? deliveryItems[0].name
+            : `Delivery Order (${deliveryItems.length} items)`,
+        pax: deliveryItems.reduce((sum, item) => sum + item.quantity, 0),
+        eventDate: normalizedDeliveryDate,
+        eventTime: normalizedTimeSlot,
+        deliveryAddress: body.deliveryAddress
+          ? String(body.deliveryAddress).trim()
+          : "",
+        billingAddress: body.billingAddress
+          ? String(body.billingAddress).trim()
+          : body.deliveryAddress
+          ? String(body.deliveryAddress).trim()
+          : "",
+        billingContactName: body.billingContactName
+          ? String(body.billingContactName).trim()
+          : body.customerName
+          ? String(body.customerName).trim()
+          : "",
+        billingContactEmail: body.billingContactEmail
+          ? String(body.billingContactEmail).trim().toLowerCase()
+          : String(customerEmail).trim().toLowerCase(),
+        billingContactPhone: body.billingContactPhone
+          ? String(body.billingContactPhone).trim()
+          : body.customerPhone
+          ? String(body.customerPhone).trim()
+          : "",
+        addOnsSummary: deliveryItems.map((item) => ({
+          name: item.variantTitle
+            ? `${item.name} (${item.variantTitle})`
+            : item.name,
+          quantity: item.quantity,
+          price: item.lineTotal,
+        })),
+        subtotal: Number(body.subtotal || 0),
+        deliveryFee: Number(body.deliveryFee || 0),
+        serviceCharge: Number(body.serviceCharge || 0),
+        gstAmount: Number(body.gstAmount || 0),
+        grandTotal: Number(body.grandTotal || 0),
+        pointsEarned: Number(body.pointsEarned || 0),
+        paymentMethod: normalizedPaymentMethod,
+        paidDate: paidDateStr,
+        status: body.status || "Confirmed",
+        contact2Name: body.contact2Name ? String(body.contact2Name).trim() : "",
+        contact2Phone: body.contact2Phone
+          ? String(body.contact2Phone).trim()
+          : "",
+        deliveryNotes: body.deliveryNotes
+          ? String(body.deliveryNotes).trim()
+          : "",
+      };
+
+      const inserted = await wixAdminClient.items.insert(
+        targetCollection,
+        recordPayload
+      );
+
+      const insertedId = String(inserted._id || orderId);
+      const createdDateStr = inserted._createdDate
+        ? new Date(inserted._createdDate).toISOString()
+        : new Date().toISOString();
+
+      const pdfData: DeliveryCmsOrderData = {
+        _id: insertedId,
+        _createdDate: createdDateStr,
+        orderNumber: orderId,
+        checkoutId: String(checkoutId),
+        customerName: recordPayload.customerName,
+        customerEmail: recordPayload.customerEmail,
+        customerPhone: recordPayload.customerPhone,
+        contact2Name: recordPayload.contact2Name,
+        contact2Phone: recordPayload.contact2Phone,
+        deliveryNotes: recordPayload.deliveryNotes,
+        billingContactName: recordPayload.billingContactName,
+        billingContactEmail: recordPayload.billingContactEmail,
+        billingContactPhone: recordPayload.billingContactPhone,
+        billingAddress: recordPayload.billingAddress,
+        deliveryAddress: recordPayload.deliveryAddress,
+        deliveryDate: normalizedDeliveryDate,
+        timeSlot: normalizedTimeSlot,
+        items: deliveryItems,
+        subtotal: recordPayload.subtotal,
+        deliveryFee: recordPayload.deliveryFee,
+        serviceCharge: recordPayload.serviceCharge,
+        gstAmount: recordPayload.gstAmount,
+        grandTotal: recordPayload.grandTotal,
+        paymentMethod: normalizedPaymentMethod,
+        paidDate: paidDateStr || undefined,
+      };
+
+      const { quotationBuffer, invoiceBuffer, receiptBuffer } =
+        await renderDeliveryPdfsToBuffers(pdfData);
+
+      const [quotationFile, invoiceFile, receiptFile] = await Promise.all([
+        uploadPdfToWixMedia({
+          pdfBuffer: quotationBuffer,
+          fileName: `QUO-DEL-${orderId}.pdf`,
+        }),
+        uploadPdfToWixMedia({
+          pdfBuffer: invoiceBuffer,
+          fileName: `INV-DEL-${orderId}.pdf`,
+        }),
+        uploadPdfToWixMedia({
+          pdfBuffer: receiptBuffer,
+          fileName: `REC-DEL-${orderId}.pdf`,
+        }),
+      ]);
+
+      const updated = await wixAdminClient.items.update(targetCollection, {
+        ...recordPayload,
+        _id: insertedId,
+        quotationUrl: quotationFile.fileUrl,
+        invoiceUrl: invoiceFile.fileUrl,
+        receiptUrl: receiptFile.fileUrl,
+      });
+
+      return NextResponse.json({
+        saved: true,
+        order: updated,
+        quotationUrl: quotationFile.fileUrl,
+        invoiceUrl: invoiceFile.fileUrl,
+        receiptUrl: receiptFile.fileUrl,
+      });
+    }
+
+    // =========================================================================
+    // BRANCH B: CATERING ORDER (EXISTING FLOW)
+    // =========================================================================
+    const normalizedEventDate = body.eventDate
+      ? String(body.eventDate).slice(0, 10)
+      : undefined;
+
+    const normalizedEventTime = body.eventTime
+      ? String(body.eventTime).trim()
+      : undefined;
+
     const recordPayload = {
-      title: orderId, // Links Order ID to Wix CMS's primary Title field
+      title: orderId,
+      orderType: "CATERING",
       checkoutId: String(checkoutId),
       memberId: body.memberId ? String(body.memberId).trim() : "",
       customerEmail: String(customerEmail).trim().toLowerCase(),
@@ -336,7 +542,7 @@ export async function POST(req: NextRequest) {
     };
 
     const inserted = await wixAdminClient.items.insert(
-      COLLECTION_ID,
+      targetCollection,
       recordPayload
     );
 
@@ -345,7 +551,6 @@ export async function POST(req: NextRequest) {
       ? new Date(inserted._createdDate).toISOString()
       : new Date().toISOString();
 
-    // Generate & upload Quotation, Tax Invoice, and Receipt PDFs
     const pdfData: CateringCmsOrderData = {
       _id: insertedId,
       _createdDate: createdDateStr,
@@ -396,7 +601,7 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
-    const updated = await wixAdminClient.items.update(COLLECTION_ID, {
+    const updated = await wixAdminClient.items.update(targetCollection, {
       ...recordPayload,
       _id: insertedId,
       quotationUrl: quotationFile.fileUrl,

@@ -67,7 +67,14 @@ export default function DeliveryCatalogClient({
     "format" | "dietary" | "course" | null
   >(null);
   const filtersRef = useRef<HTMLDivElement | null>(null);
-  const { items: cartItems, addItem, updateQuantity, removeItem } = useDeliveryCart();
+  const { 
+    items: cartItems,
+    addItem,
+    updateQuantity,
+    stepUpQuantity,
+    stepDownQuantity,
+    removeItem,
+  } = useDeliveryCart();
   
 
   useEffect(() => {
@@ -755,6 +762,9 @@ export default function DeliveryCatalogClient({
                       const targetCartProductId =
                         matchingEntries[0]?.productId || effectiveProductId;
 
+                      const itemMinQty = Math.max(1, item.minOrderQty || 1);
+                      const itemStep = Math.max(1, item.qtyStep || 1);
+
                       return (
                         <div
                           key={item.id}
@@ -794,13 +804,15 @@ export default function DeliveryCatalogClient({
                                           imageUrl: matchingEntries[0]?.imageUrl ?? effectiveImageUrl,
                                           slug: item.slug,
                                           sku: item.sku,
+                                          minOrderQty: itemMinQty,
+                                          qtyStep: itemStep,
                                         },
-                                        1
+                                        itemStep
                                       )
                                     }
                                     className="rounded-lg bg-black/90 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black z-10 w-full"
                                   >
-                                    Add Another
+                                    {itemStep > 1 ? `Add +${itemStep} More` : "Add Another"}
                                   </button>
                                 </div>
                               </div>
@@ -839,11 +851,17 @@ export default function DeliveryCatalogClient({
                                   name={effectiveName}
                                   price={effectivePrice}
                                   formattedPrice={effectiveFormattedPrice}
+                                  minOrderQty={item.minOrderQty}
+                                  qtyStep={item.qtyStep}
                                   imageUrl={effectiveImageUrl}
                                   slug={item.slug}
                                   sku={item.sku}
                                   inStock={effectiveInStock}
-                                  label="Quick Add"
+                                  label={
+                                    (item.minOrderQty || 1) > 1
+                                      ? `Quick Add (${item.minOrderQty})`
+                                      : "Quick Add"
+                                  }
                                   className="flex-1 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-gray-900 shadow hover:bg-gray-100 disabled:bg-gray-300 disabled:text-gray-500 w-full"
                                 />
                               </div>
@@ -861,6 +879,13 @@ export default function DeliveryCatalogClient({
                               {item.sku && (
                                 <p className="mt-0.5 text-xs text-gray-400">
                                   SKU: {item.sku}
+                                </p>
+                              )}
+                              {(itemMinQty > 1 || itemStep > 1) && (
+                                <p className="mt-1 text-xs font-medium text-amber-700">
+                                  {itemMinQty > 1 ? `Min. ${itemMinQty}` : ""}
+                                  {itemMinQty > 1 && itemStep > 1 ? " • " : ""}
+                                  {itemStep > 1 ? `Step of ${itemStep}` : ""}
                                 </p>
                               )}
                             </div>
@@ -888,15 +913,17 @@ export default function DeliveryCatalogClient({
                                       <button
                                         type="button"
                                         aria-label={`Decrease quantity of ${item.name}`}
-                                        onClick={() => updateQuantity(targetCartProductId, selectedQty - 1)}
-                                        className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
+                                        disabled={selectedQty <= itemMinQty}
+                                        onClick={() => stepDownQuantity(targetCartProductId)}
+                                        className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40"
                                       >
                                         −
                                       </button>
 
                                       <input
                                         type="number"
-                                        min={1}
+                                        min={itemMinQty}
+                                        step={itemStep}
                                         aria-label={`Quantity of ${item.name}`}
                                         value={selectedQty}
                                         onChange={(e) => {
@@ -911,7 +938,7 @@ export default function DeliveryCatalogClient({
                                       <button
                                         type="button"
                                         aria-label={`Increase quantity of ${item.name}`}
-                                        onClick={() => updateQuantity(targetCartProductId, selectedQty + 1)}
+                                        onClick={() => stepUpQuantity(targetCartProductId)}
                                         className="flex h-8 w-8 cursor-pointer items-center justify-center text-sm font-bold text-gray-800 hover:bg-gray-200"
                                       >
                                         +
@@ -926,7 +953,7 @@ export default function DeliveryCatalogClient({
                                       onClick={() => removeItem(targetCartProductId)}
                                       className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                                     >
-                                      < BinIcon size={16} />
+                                      <BinIcon size={16} />
                                     </button>
                                   </div>
                                 )}

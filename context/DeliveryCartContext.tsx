@@ -9,11 +9,16 @@ import {
   useMemo,
   useState,
 } from "react";
+import {
+  getNormalizedRules,
+  isValidQuantity,
+  snapToValidQuantity,
+} from "@/lib/deliveryCartRules";
 
 export interface LocalCartItem {
   productId: string;
-  optionLabel?: string; // e.g., "A la carte" | "Set meal"
-  choices?: Record<string, string>; // e.g., { "Meal Option": "Set meal" }
+  optionLabel?: string;
+  choices?: Record<string, string>;
   name: string;
   price: number;
   formattedPrice: string;
@@ -21,6 +26,8 @@ export interface LocalCartItem {
   slug?: string;
   sku?: string;
   quantity: number;
+  minOrderQty?: number; // From CMS (e.g., 10)
+  qtyStep?: number; // From CMS (e.g., 5 -> 10, 15, 20...)
 }
 
 interface DeliveryCartContextValue {
@@ -28,8 +35,11 @@ interface DeliveryCartContextValue {
   isLoaded: boolean;
   totalQuantity: number;
   subtotal: number;
+  quantityViolations: LocalCartItem[];
   addItem: (item: Omit<LocalCartItem, "quantity">, qty?: number) => void;
   updateQuantity: (productId: string, nextQty: number) => void;
+  stepUpQuantity: (productId: string) => void;
+  stepDownQuantity: (productId: string) => void;
   removeItem: (productId: string) => void;
   clearCart: () => void;
 }
@@ -62,7 +72,21 @@ export function DeliveryCartProvider({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.savedAt && Date.now() - parsed.savedAt < CART_TTL_MS) {
-          setItems(parsed.items || []);
+          const restored: LocalCartItem[] = (parsed.items || []).map(
+            (item: LocalCartItem) => {
+              const { minQty, step } = getNormalizedRules(
+                item.minOrderQty,
+                item.qtyStep
+              );
+              return {
+                ...item,
+                minOrderQty: minQty,
+                qtyStep: step,
+                quantity: snapToValidQuantity(item.quantity, minQty, step),
+              };
+            }
+          );
+          setItems(restored);
         } else {
           localStorage.removeItem(STORAGE_KEY);
         }
@@ -72,16 +96,42 @@ export function DeliveryCartProvider({
   }, []);
 
   const addItem = useCallback(
-    (incoming: Omit<LocalCartItem, "quantity">, qty = 1) => {
+    (incoming: Omit<LocalCartItem, "quantity">, qty?: number) => {
+      const { minQty, step } = getNormalizedRules(
+        incoming.minOrderQty,
+        incoming.qtyStep
+      );
+
       setItems((prev) => {
         const existing = prev.find((i) => i.productId === incoming.productId);
         const updated = existing
-          ? prev.map((i) =>
-              i.productId === incoming.productId
-                ? { ...i, ...incoming, quantity: i.quantity + qty }
-                : i
-            )
-          : [...prev, { ...incoming, quantity: qty }];
+          ? prev.map((i) => {
+              if (i.productId !== incoming.productId) return i;
+              // If already in cart and no explicit qty passed, add 1 interval step
+              const increment = qty !== undefined ? qty : step;
+              const nextQty = snapToValidQuantity(
+                i.quantity + increment,
+                minQty,
+                step
+              );
+              return {
+                ...i,
+                ...incoming,
+                minOrderQty: minQty,
+                qtyStep: step,
+                quantity: nextQty,
+              };
+            })
+          : [
+              ...prev,
+              {
+                ...incoming,
+                minOrderQty: minQty,
+                qtyStep: step,
+                quantity: snapToValidQuantity(qty ?? minQty, minQty, step),
+              },
+            ];
+
         persistItems(updated);
         return updated;
       });
@@ -91,12 +141,58 @@ export function DeliveryCartProvider({
 
   const updateQuantity = useCallback((productId: string, nextQty: number) => {
     setItems((prev) => {
-      const updated =
-        nextQty <= 0
-          ? prev.filter((i) => i.productId !== productId)
-          : prev.map((i) =>
-              i.productId === productId ? { ...i, quantity: nextQty } : i
-            );
+      const updated = prev
+        .map((item) => {
+          if (item.productId !== productId) return item;
+          if (nextQty <= 0) return null;
+          return {
+            ...item,
+            quantity: snapToValidQuantity(
+              nextQty,
+              item.minOrderQty,
+              item.qtyStep
+            ),
+          };
+        })
+        .filter(Boolean) as LocalCartItem[];
+
+      persistItems(updated);
+      return updated;
+    });
+  }, []);
+
+  const stepUpQuantity = useCallback((productId: string) => {
+    setItems((prev) => {
+      const updated = prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const { minQty, step } = getNormalizedRules(
+          item.minOrderQty,
+          item.qtyStep
+        );
+        return {
+          ...item,
+          quantity: snapToValidQuantity(item.quantity + step, minQty, step),
+        };
+      });
+      persistItems(updated);
+      return updated;
+    });
+  }, []);
+
+  const stepDownQuantity = useCallback((productId: string) => {
+    setItems((prev) => {
+      const updated = prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const { minQty, step } = getNormalizedRules(
+          item.minOrderQty,
+          item.qtyStep
+        );
+        const nextQty = Math.max(minQty, item.quantity - step);
+        return {
+          ...item,
+          quantity: snapToValidQuantity(nextQty, minQty, step),
+        };
+      });
       persistItems(updated);
       return updated;
     });
@@ -130,6 +226,15 @@ export function DeliveryCartProvider({
     [items]
   );
 
+  const quantityViolations = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          !isValidQuantity(item.quantity, item.minOrderQty, item.qtyStep)
+      ),
+    [items]
+  );
+
   return (
     <DeliveryCartContext.Provider
       value={{
@@ -137,8 +242,11 @@ export function DeliveryCartProvider({
         isLoaded,
         totalQuantity,
         subtotal,
+        quantityViolations,
         addItem,
         updateQuantity,
+        stepUpQuantity,
+        stepDownQuantity,
         removeItem,
         clearCart,
       }}

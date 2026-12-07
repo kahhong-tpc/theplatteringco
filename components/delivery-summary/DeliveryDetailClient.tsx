@@ -48,8 +48,8 @@ export default function DeliveryDetailClient({
   ? activeOption.inStock ?? product.inStock ?? true
   : product.inStock ?? true;
 
-  const [quantity, setQuantity] = useState(1);
-  const [addedFeedback, setAddedFeedback] = useState(false);
+  const minOrderQty = Math.max(1, product.minOrderQty || 1);
+  const qtyStep = Math.max(1, product.qtyStep || 1);
 
   // Count how many of this product (or selected option) are already in the bag
   const inBagQty = useMemo(() => {
@@ -61,32 +61,54 @@ export default function DeliveryDetailClient({
       .reduce((sum, i) => sum + i.quantity, 0);
   }, [items, product.id, activeOption]);
 
-    function handleAddToBag() {
-        if (!activeInStock || quantity < 1) return;
+  // Require full minOrderQty only if not yet in the bag; otherwise allow adding in `qtyStep` increments
+  const effectiveMinAdd = inBagQty >= minOrderQty ? qtyStep : minOrderQty;
 
-        const displayName = activeOption
+  const [quantity, setQuantity] = useState<number>(effectiveMinAdd);
+  const [addedFeedback, setAddedFeedback] = useState(false);
+
+  const snapQuantity = (raw: number) => {
+    const safe = Math.max(
+      effectiveMinAdd,
+      Math.floor(Number(raw) || effectiveMinAdd)
+    );
+    if (qtyStep <= 1) return safe;
+    return (
+      effectiveMinAdd +
+      Math.ceil((safe - effectiveMinAdd) / qtyStep) * qtyStep
+    );
+  };
+
+    function handleAddToBag() {
+      if (!activeInStock || quantity < effectiveMinAdd) return;
+
+      const displayName = activeOption
         ? `${product.name} (${activeOption.label})`
         : product.name;
 
-        addItem(
+      addItem(
         {
-            productId: activeOption
+          productId: activeOption
             ? `${product.id}__${activeOption.id}`
             : product.id,
-            optionLabel: activeOption?.label,
-            choices: activeOption?.choices,
-            name: displayName,
-            price: activePrice,
-            formattedPrice: activeFormattedPrice,
-            imageUrl: galleryImages[0],
-            slug: product.slug,
-            sku: product.sku ?? undefined,
+          optionLabel: activeOption?.label,
+          choices: activeOption?.choices,
+          name: displayName,
+          price: activePrice,
+          formattedPrice: activeFormattedPrice,
+          imageUrl: galleryImages[0],
+          slug: product.slug,
+          sku: product.sku ?? undefined,
+          minOrderQty,
+          qtyStep,
         },
         quantity
-        );
+      );
 
-        setAddedFeedback(true);
-        setTimeout(() => setAddedFeedback(false), 1400);
+      // Reset stepper to 1 interval step for subsequent top-ups
+      setQuantity(qtyStep);
+      setAddedFeedback(true);
+      setTimeout(() => setAddedFeedback(false), 1400);
     }
 
   return (
@@ -188,9 +210,18 @@ export default function DeliveryDetailClient({
 
           {/* Quantity & Add to Bag */}
           <div className="mt-6 border-t border-gray-100 pt-6">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700">
-              Quantity
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700">
+                Quantity
+              </label>
+              {(minOrderQty > 1 || qtyStep > 1) && (
+                <span className="text-xs font-medium text-amber-700">
+                  {minOrderQty > 1 ? `Min. ${minOrderQty}` : ""}
+                  {minOrderQty > 1 && qtyStep > 1 ? " • " : ""}
+                  {qtyStep > 1 ? `Increments of ${qtyStep}` : ""}
+                </span>
+              )}
+            </div>
 
             <div className="mt-2.5 flex items-center gap-3">
               {/* Quantity Stepper */}
@@ -198,15 +229,18 @@ export default function DeliveryDetailClient({
                 <button
                   type="button"
                   aria-label="Decrease quantity"
-                  disabled={quantity <= 1}
-                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  disabled={quantity <= effectiveMinAdd}
+                  onClick={() =>
+                    setQuantity((q) => Math.max(effectiveMinAdd, q - qtyStep))
+                  }
                   className="flex h-11 w-11 cursor-pointer items-center justify-center text-base font-bold text-gray-800 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   −
                 </button>
                 <input
                   type="number"
-                  min={1}
+                  min={effectiveMinAdd}
+                  step={qtyStep}
                   aria-label="Quantity"
                   value={quantity}
                   onChange={(e) => {
@@ -215,12 +249,13 @@ export default function DeliveryDetailClient({
                       setQuantity(parsed);
                     }
                   }}
+                  onBlur={() => setQuantity((q) => snapQuantity(q))}
                   className="h-11 w-12 border-x border-gray-300 bg-white text-center text-sm font-bold text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
                 <button
                   type="button"
                   aria-label="Increase quantity"
-                  onClick={() => setQuantity((q) => q + 1)}
+                  onClick={() => setQuantity((q) => q + qtyStep)}
                   className="flex h-11 w-11 cursor-pointer items-center justify-center text-base font-bold text-gray-800 hover:bg-gray-200"
                 >
                   +

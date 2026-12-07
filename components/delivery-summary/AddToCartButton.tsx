@@ -13,6 +13,8 @@ interface AddToCartButtonProps {
   slug?: string;
   sku?: string;
   quantity?: number;
+  minOrderQty?: number;
+  qtyStep?: number;
   inStock?: boolean;
   label?: string;
   className?: string;
@@ -28,15 +30,22 @@ export default function AddToCartButton({
   imageUrl,
   slug,
   sku,
-  quantity = 1,
+  quantity,
+  minOrderQty = 1,
+  qtyStep = 1,
   inStock = true,
-  label = "Add to Cart",
+  label,
   className = "",
   optionLabel,
   choices,
 }: AddToCartButtonProps) {
-  const { addItem } = useDeliveryCart();
+  const { items, addItem } = useDeliveryCart();
   const [added, setAdded] = useState(false);
+
+  const safeMinQty = Math.max(1, Math.floor(Number(minOrderQty) || 1));
+  const safeStep = Math.max(1, Math.floor(Number(qtyStep) || 1));
+
+  const alreadyInBag = items.some((i) => i.productId === productId);
 
   function handleAdd(e: React.MouseEvent<HTMLButtonElement>) {
     // Prevent parent <Link> navigation when used inside a product card
@@ -44,6 +53,14 @@ export default function AddToCartButton({
     e.stopPropagation();
 
     if (!inStock) return;
+
+    // If caller passed explicit quantity, use it; otherwise add `safeMinQty` on first add or `safeStep` if already in cart
+    const qtyToAdd =
+      quantity !== undefined
+        ? quantity
+        : alreadyInBag
+        ? safeStep
+        : safeMinQty;
 
     addItem(
       {
@@ -54,13 +71,25 @@ export default function AddToCartButton({
         imageUrl,
         slug,
         sku,
+        optionLabel,
+        choices,
+        minOrderQty: safeMinQty,
+        qtyStep: safeStep,
       },
-      quantity
+      qtyToAdd
     );
 
     setAdded(true);
     setTimeout(() => setAdded(false), 1200);
   }
+
+  const resolvedLabel =
+    label ||
+    (safeMinQty > 1 && !alreadyInBag
+      ? `Add ${safeMinQty} to Cart`
+      : safeStep > 1 && alreadyInBag
+      ? `Add +${safeStep} More`
+      : "Add to Cart");
 
   return (
     <button
@@ -72,7 +101,7 @@ export default function AddToCartButton({
         "w-full rounded-lg bg-neutral-900 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-400"
       }
     >
-      {!inStock ? "Out of Stock" : added ? "Added ✓" : label}
+      {!inStock ? "Out of Stock" : added ? "Added ✓" : resolvedLabel}
     </button>
   );
 }

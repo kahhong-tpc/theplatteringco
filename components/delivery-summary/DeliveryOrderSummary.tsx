@@ -28,7 +28,14 @@ export default function DeliveryOrderSummary({
   footerSlot,
 }: DeliveryOrderSummaryProps) {
   const router = useRouter();
-  const { items, totalQuantity, subtotal, updateQuantity, removeItem } = useDeliveryCart();
+  const {
+    items,
+    totalQuantity,
+    subtotal,
+    stepUpQuantity,
+    stepDownQuantity,
+    removeItem,
+  } = useDeliveryCart();
 
   const [errorMsg, setErrorMsg] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
@@ -118,70 +125,79 @@ export default function DeliveryOrderSummary({
 
       {/* Line Items */}
       <ul className="max-h-72 divide-y divide-neutral-100 overflow-y-auto py-2">
-        {items.map((item) => (
-          <li
-            key={item.productId}
-            className="flex items-start justify-between gap-3 py-3 text-sm"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-neutral-900">
-                {isCheckout ? `${item.quantity} × ${item.name}` : item.name}
-              </p>
-              {item.optionLabel && (
-                <p className="text-xs text-neutral-500">{item.optionLabel}</p>
-              )}
-              {!isCheckout && (
-                <>
-                  <p className="text-xs text-neutral-500">
-                    S${item.price.toFixed(2)} each
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <div className="inline-flex items-center rounded-lg border border-neutral-200">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateQuantity(item.productId, item.quantity - 1)
-                        }
-                        className="cursor-pointer px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
-                        aria-label={`Decrease quantity of ${item.name}`}
-                      >
-                        −
-                      </button>
-                      <span className="px-2.5 text-xs font-medium text-neutral-900">
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateQuantity(item.productId, item.quantity + 1)
-                        }
-                        className="cursor-pointer px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
-                        aria-label={`Increase quantity of ${item.name}`}
-                      >
-                        +
-                      </button>
-                    </div>
+     {items.map((item) => {
+       const itemMinQty = Math.max(1, item.minOrderQty || 1);
+       const itemStep = Math.max(1, item.qtyStep || 1);
 
-                    <button
-                      type="button"
-                      onClick={() => removeItem(item.productId)}
-                      aria-label={`Remove ${item.name}`}
-                      title="Remove item"
-                      className="cursor-pointer rounded-lg border border-neutral-200 p-1 text-neutral-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <BinIcon size={14} />
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+       return (
+         <li
+           key={item.productId}
+           className="flex items-start justify-between gap-3 py-3 text-sm"
+         >
+           <div className="min-w-0 flex-1">
+             <p className="font-medium text-neutral-900">
+               {isCheckout ? `${item.quantity} × ${item.name}` : item.name}
+             </p>
+             {item.optionLabel && (
+               <p className="text-xs text-neutral-500">{item.optionLabel}</p>
+             )}
+             {(itemMinQty > 1 || itemStep > 1) && (
+               <p className="text-xs font-medium text-amber-700">
+                 {itemMinQty > 1 ? `Min. ${itemMinQty}` : ""}
+                 {itemMinQty > 1 && itemStep > 1 ? " • " : ""}
+                 {itemStep > 1 ? `Step of ${itemStep}` : ""}
+               </p>
+             )}
+             {!isCheckout && (
+               <>
+                 <p className="text-xs text-neutral-500">
+                   S${item.price.toFixed(2)} each
+                 </p>
+                 <div className="mt-2 flex items-center gap-2">
+                   <div className="inline-flex items-center rounded-lg border border-neutral-200">
+                     <button
+                       type="button"
+                       disabled={item.quantity <= itemMinQty}
+                       onClick={() => stepDownQuantity(item.productId)}
+                       className="cursor-pointer px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                       aria-label={`Decrease quantity of ${item.name}`}
+                     >
+                       −
+                     </button>
+                     <span className="px-2.5 text-xs font-medium text-neutral-900">
+                       {item.quantity}
+                     </span>
+                     <button
+                       type="button"
+                       onClick={() => stepUpQuantity(item.productId)}
+                       className="cursor-pointer px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                       aria-label={`Increase quantity of ${item.name}`}
+                     >
+                       +
+                     </button>
+                   </div>
 
-            <p className="shrink-0 font-semibold text-neutral-900">
-              S${(item.price * item.quantity).toFixed(2)}
-            </p>
-          </li>
-        ))}
-      </ul>
+                   <button
+                     type="button"
+                     onClick={() => removeItem(item.productId)}
+                     aria-label={`Remove ${item.name}`}
+                     title="Remove item"
+                     className="cursor-pointer rounded-lg border border-neutral-200 p-1 text-neutral-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                   >
+                     <BinIcon size={14} />
+                   </button>
+                 </div>
+               </>
+             )}
+           </div>
+
+           <p className="shrink-0 font-semibold text-neutral-900">
+             S${(item.price * item.quantity).toFixed(2)}
+           </p>
+         </li>
+       );
+     })}
+   </ul>
 
       {/* Fallback date input if customer landed directly on /delivery/[slug] */}
       {!isCheckout && !deliveryDate && (

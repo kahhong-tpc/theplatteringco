@@ -5,6 +5,7 @@ import { items } from "@wix/data";
 
 const DELIVERY_PREFIX = "[Delivery]";
 const BLACKOUT_COLLECTION_ID = "CategoryBlackoutDates";
+const QUANTITY_RULES_COLLECTION_ID = "DeliveryQuantityRules";
 
 export interface BlackoutDateRule {
   _id: string;
@@ -38,6 +39,8 @@ export interface DeliveryProduct {
   collectionIds: string[];
   tags: string[];
   inStock: boolean;
+  minOrderQty: number;
+  qtyStep: number;
   options?: ProductPurchaseOption[];
 }
 
@@ -51,6 +54,19 @@ export interface DeliveryCategorySection {
 async function getStorefrontClient() {
   const client = createClient({
     modules: { collections, products },
+    auth: OAuthStrategy({
+      clientId: process.env.NEXT_PUBLIC_WIX_CLIENT_ID!,
+    }),
+  });
+
+  const tokens = await client.auth.generateVisitorTokens();
+  client.auth.setTokens(tokens);
+  return client;
+}
+
+async function getStorefrontDataClient() {
+  const client = createClient({
+    modules: { collections, products, items },
     auth: OAuthStrategy({
       clientId: process.env.NEXT_PUBLIC_WIX_CLIENT_ID!,
     }),
@@ -150,7 +166,8 @@ function stripHtml(html?: string): string {
 
 function mapStoreProduct(
   p: any,
-  collectionNameById: Map<string, string>
+  collectionNameById: Map<string, string>,
+  rulesMap?: Map<string, { minOrderQty: number; qtyStep: number }>
 ): DeliveryProduct {
   const numericPrice = Number(p.priceData?.price ?? p.price?.price ?? 0);
   const mainImageUrl = resolveWixImageUrl(p.media?.mainMedia?.image?.url);
@@ -287,11 +304,13 @@ function mapStoreProduct(
           })
       : [];
 
-  const options =
-    variantOptions.length > 0 ? variantOptions : choiceOnlyOptions;
+  const options = variantOptions.length > 0 ? variantOptions : choiceOnlyOptions;
+
+  const productId = String(p._id);
+  const rule = rulesMap?.get(productId);
 
   return {
-    id: String(p._id),
+    id: productId,
     slug: String(p.slug || p._id),
     name: String(p.name || "").trim(),
     description: stripHtml(p.description),
@@ -306,8 +325,57 @@ function mapStoreProduct(
     collectionIds: Array.isArray(p.collectionIds) ? p.collectionIds : [],
     tags: extractProductTags(p, collectionNameById),
     inStock: p.stock?.inStock ?? true,
+    minOrderQty: rule?.minOrderQty ?? 1,
+    qtyStep: rule?.qtyStep ?? 1,
     options: options.length > 0 ? options : undefined,
   };
+}
+
+async function buildQuantityRulesMap(
+  cmsWix: ReturnType<typeof getCmsAdminClient>,
+  rows: any[]
+): Promise<Map<string, { minOrderQty: number; qtyStep: number }>> {
+  const map = new Map<string, { minOrderQty: number; qtyStep: number }>();
+  if (rows.length === 0) return map;
+
+  const storefrontDataWix = await getStorefrontDataClient();
+
+  await Promise.all(
+    rows.map(async (row) => {
+      const ruleId = String(row?._id || row?.data?._id || "");
+      const data = row?.data || row || {};
+      const minOrderQty = Math.max(1, Math.floor(Number(data.minOrderQty || 1)));
+      const qtyStep = Math.max(1, Math.floor(Number(data.qtyStep || 1)));
+
+      let linkedProducts: any[] = Array.isArray(data.products)
+        ? data.products
+        : Array.isArray(row?.products)
+        ? row.products
+        : [];
+
+      if (linkedProducts.length === 0 && ruleId) {
+        try {
+          const refRes = await storefrontDataWix.items.queryReferenced(
+            QUANTITY_RULES_COLLECTION_ID,
+            ruleId,
+            "products"
+          );
+          linkedProducts = refRes.items || [];
+        } catch (err) {
+          console.error(`[QuantityRules] queryReferenced failed for ${ruleId}:`, err);
+        }
+      }
+
+      for (const prod of linkedProducts) {
+        const productId =
+          typeof prod === "string" ? prod : String(prod?._id || prod?.id || "");
+        if (!productId) continue;
+        map.set(productId, { minOrderQty, qtyStep });
+      }
+    })
+  );
+
+  return map;
 }
 
 function mapBlackoutRules(rows: any[]): BlackoutDateRule[] {
@@ -350,17 +418,30 @@ export async function getDeliveryCatalogData(
   const storefrontWix = await getStorefrontClient();
   const cmsWix = getCmsAdminClient();
 
-  const [collectionsRes, productsRes, blackoutRes] = await Promise.all([
-    storefrontWix.collections.queryCollections().find(),
-    storefrontWix.products.queryProducts().limit(100).find(),
-    cmsWix
-      ? cmsWix.items
-          .query(BLACKOUT_COLLECTION_ID)
-          .limit(200)
-          .find()
-          .catch(() => ({ items: [] }))
-      : Promise.resolve({ items: [] }),
-  ]);
+  const [collectionsRes, productsRes, blackoutRes, qtyRulesRes] =
+    await Promise.all([
+      storefrontWix.collections.queryCollections().find(),
+      storefrontWix.products.queryProducts().limit(100).find(),
+      cmsWix
+        ? cmsWix.items
+            .query(BLACKOUT_COLLECTION_ID)
+            .limit(200)
+            .find()
+            .catch(() => ({ items: [] }))
+        : Promise.resolve({ items: [] }),
+      cmsWix
+        ? cmsWix.items
+            .query(QUANTITY_RULES_COLLECTION_ID)
+            .limit(100)
+            .find()
+            .catch((err) => {
+              console.error("[QuantityRules] Query failed:", err);
+              return { items: [] };
+            })
+        : Promise.resolve({ items: [] }),
+    ]);
+
+  const rulesMap = await buildQuantityRulesMap(cmsWix, qtyRulesRes.items || []);
 
   const allCollections = collectionsRes.items || [];
   const collectionNameById = new Map<string, string>();
@@ -371,7 +452,7 @@ export async function getDeliveryCatalogData(
   });
 
   const mappedProducts = (productsRes.items || []).map((p: any) =>
-    mapStoreProduct(p, collectionNameById)
+    mapStoreProduct(p, collectionNameById, rulesMap)
   );
   const blackoutDates = mapBlackoutRules(blackoutRes.items || []);
 
@@ -414,10 +495,24 @@ export async function getDeliveryProductBySlug(
   slug: string
 ): Promise<DeliveryProduct | null> {
   const storefrontWix = await getStorefrontClient();
-  const [collectionsRes, res] = await Promise.all([
+  const cmsWix = getCmsAdminClient();
+
+  const [collectionsRes, res, qtyRulesRes] = await Promise.all([
     storefrontWix.collections.queryCollections().find(),
     storefrontWix.products.queryProducts().eq("slug", slug).limit(1).find(),
+    cmsWix
+      ? cmsWix.items
+          .query(QUANTITY_RULES_COLLECTION_ID)
+          .limit(100)
+          .find()
+          .catch((err) => {
+            console.error("[QuantityRules][Slug] Query failed:", err);
+            return { items: [] };
+          })
+      : Promise.resolve({ items: [] }),
   ]);
+
+  const rulesMap = await buildQuantityRulesMap(cmsWix, qtyRulesRes.items || []);
 
   const collectionNameById = new Map<string, string>();
   (collectionsRes.items || []).forEach((c: any) => {
@@ -428,6 +523,6 @@ export async function getDeliveryProductBySlug(
 
   const p: any = res.items?.[0];
   if (!p) return null;
-  return mapStoreProduct(p, collectionNameById);
+  return mapStoreProduct(p, collectionNameById, rulesMap);
   
 }

@@ -1,3 +1,4 @@
+// /components/products/CateringBuilder.tsx
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -240,6 +241,11 @@ export default function CateringBuilder({
 
   // Group 3 - Billing
   const [billingSameAsDelivery, setBillingSameAsDelivery] = useState<boolean>(true);
+  const [billingContactTitle, setBillingContactTitle] = useState<string>("Mr");
+  const [billingContactName, setBillingContactName] = useState<string>("");
+  const [billingContactEmail, setBillingContactEmail] = useState<string>("");
+  const [billingContactCountryCode, setBillingContactCountryCode] = useState<string>("+65");
+  const [billingContactPhone, setBillingContactPhone] = useState<string>("");
   const [billingPostalCode, setBillingPostalCode] = useState<string>("");
   const [billingAddressLine1, setBillingAddressLine1] = useState<string>("");
   const [billingBuildingName, setBillingBuildingName] = useState<string>("");
@@ -250,6 +256,8 @@ export default function CateringBuilder({
 
   const [lookingUpPostal, setLookingUpPostal] = useState<boolean>(false);
   const [postalError, setPostalError] = useState<string>("");
+  const [lookingUpBillingPostal, setLookingUpBillingPostal] = useState<boolean>(false);
+  const [billingPostalError, setBillingPostalError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string>("");
   const [hasMounted, setHasMounted] = useState(false);
@@ -317,9 +325,14 @@ export default function CateringBuilder({
           if (draft.contactName) setContactName(draft.contactName);
           if (draft.contactEmail) setContactEmail(draft.contactEmail);
           if (draft.contactPhone) setContactPhone(draft.contactPhone);
-          if (draft.postalCode) setPostalCode(draft.postalCode);
-          if (draft.addressLine1) setAddressLine1(draft.addressLine1);
-          if (draft.unitNumber) setUnitNumber(draft.unitNumber);
+          if (typeof draft.billingSameAsDelivery === "boolean") {
+            setBillingSameAsDelivery(draft.billingSameAsDelivery);
+          }
+          if (draft.billingPostalCode) setBillingPostalCode(draft.billingPostalCode);
+          if (draft.billingAddressLine1) setBillingAddressLine1(draft.billingAddressLine1);
+          if (draft.billingBuildingName) setBillingBuildingName(draft.billingBuildingName);
+          if (draft.billingUnitNumber) setBillingUnitNumber(draft.billingUnitNumber);
+          if (draft.paymentMethod) setPaymentMethod(draft.paymentMethod);
           if (draft.deliveryNotes) setDeliveryNotes(draft.deliveryNotes);
         } catch {
           sessionStorage.removeItem(STORAGE_KEY);
@@ -455,6 +468,10 @@ export default function CateringBuilder({
               eventDate: draft.eventDate || "",
               eventTime: draft.eventTime || "",
               deliveryAddress: draft.deliveryAddress || "",
+              billingAddress: draft.billingAddress || draft.deliveryAddress || "",
+              billingContactName: draft.billingContactName || "",
+              billingContactEmail: draft.billingContactEmail || "",
+              billingContactPhone: draft.billingContactPhone || "",
               menuSelections: Array.isArray(draft.menuSelections)
                 ? draft.menuSelections
                 : [],
@@ -469,6 +486,13 @@ export default function CateringBuilder({
               grandTotal: finalTotal,
               pointsEarned: earnedPoints,
               status: "Confirmed",
+              paymentMethod:
+                draft.paymentMethod === "paynow" || paymentMethod === "paynow"
+                  ? "PayNow"
+                  : "Credit Card",
+              contact2Name: draft.contact2Name || "",
+              contact2Phone: draft.contact2Phone || "",
+              deliveryNotes: draft.deliveryNotes || "",
             }),
           });
         } catch (err) {
@@ -534,6 +558,58 @@ export default function CateringBuilder({
     lookupSingaporePostal();
     return () => controller.abort();
   }, [postalCode]);
+
+  // Singapore 6-Digit Billing Postal Code Lookup (when billingSameAsDelivery is unchecked)
+  useEffect(() => {
+    if (billingSameAsDelivery) {
+      setBillingPostalError("");
+      setLookingUpBillingPostal(false);
+      return;
+    }
+
+    const cleaned = billingPostalCode.replace(/\D/g, "");
+    if (cleaned.length !== 6) {
+      setBillingPostalError("");
+      return;
+    }
+
+    const controller = new AbortController();
+
+    async function lookupBillingSingaporePostal() {
+      setLookingUpBillingPostal(true);
+      setBillingPostalError("");
+
+      try {
+        const res = await fetch(`/api/postcode?postal=${cleaned}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          setBillingPostalError(data.error || "Postal code not found.");
+          return;
+        }
+
+        if (data.streetAddress) {
+          setBillingAddressLine1(data.streetAddress);
+        }
+        if (data.building) {
+          setBillingBuildingName(data.building);
+        }
+      } catch (err: any) {
+        if (err.name !== "AbortError") {
+          setBillingPostalError(
+            "Could not auto-fill billing address. Please enter manually."
+          );
+        }
+      } finally {
+        setLookingUpBillingPostal(false);
+      }
+    }
+
+    lookupBillingSingaporePostal();
+    return () => controller.abort();
+  }, [billingPostalCode, billingSameAsDelivery]);
 
   // Resolve Detailed Selected Add-Ons (from CMS AddOnGroups / AddOnOptions)
   const resolvedSelectedAddOns = useMemo(() => {
@@ -863,7 +939,23 @@ export default function CateringBuilder({
     (preTaxSubtotal + serviceCharge + deliveryFee + gstAmount).toFixed(2)
   );
 
-  // Synced Billing Values (mirrors Delivery live when checked)
+  // Synced Billing Values (mirrors Delivery & Site Contact 1 live when checked)
+  const displayedBillingContactTitle = billingSameAsDelivery
+    ? contact1Title
+    : billingContactTitle;
+  const displayedBillingContactName = billingSameAsDelivery
+    ? contactName
+    : billingContactName;
+  const displayedBillingContactEmail = billingSameAsDelivery
+    ? contactEmail
+    : billingContactEmail;
+  const displayedBillingContactCode = billingSameAsDelivery
+    ? contact1CountryCode
+    : billingContactCountryCode;
+  const displayedBillingContactPhone = billingSameAsDelivery
+    ? contactPhone
+    : billingContactPhone;
+
   const displayedBillingPostal = billingSameAsDelivery
     ? postalCode
     : billingPostalCode;
@@ -891,6 +983,15 @@ export default function CateringBuilder({
     if (!contactEmail.includes("@")) missing.push("Email Address");
 
     if (!billingSameAsDelivery) {
+      if (!billingContactName.trim()) {
+        missing.push("Billing Contact Name");
+      }
+      if (!billingContactEmail.includes("@")) {
+        missing.push("Billing Email");
+      }
+      if (billingContactPhone.trim().length < 8) {
+        missing.push("Billing Mobile");
+      }
       if (billingPostalCode.trim().length !== 6) {
         missing.push("Billing Postal Code");
       }
@@ -1023,6 +1124,28 @@ export default function CateringBuilder({
         ? postalCode.trim()
         : billingPostalCode.trim();
 
+      const resolvedBillingContactName = billingSameAsDelivery
+        ? formattedContact1Name
+        : `${billingContactTitle} ${billingContactName.trim()}`.trim();
+
+      const resolvedBillingContactEmail = billingSameAsDelivery
+        ? contactEmail.trim()
+        : billingContactEmail.trim();
+
+      const resolvedBillingContactPhone = billingSameAsDelivery
+        ? formattedContact1Phone
+        : `${billingContactCountryCode}${billingContactPhone
+            .trim()
+            .replace(/^0+/, "")}`;
+
+      const formattedContact2Name = contact2Name.trim()
+        ? `${contact2Title} ${contact2Name.trim()}`.trim()
+        : "";
+
+      const formattedContact2Phone = contact2Phone.trim()
+        ? `${contact2CountryCode}${contact2Phone.trim().replace(/^0+/, "")}`
+        : "";
+
     if (!isStep1Complete || !isStep3AddressValid || !selectedTier) return;
     setLoading(true);
     setCheckoutError("");
@@ -1055,12 +1178,17 @@ export default function CateringBuilder({
             postalCode,
             addressLine1,
             unitNumber,
-            deliveryNotes,
+            contact2Name: formattedContact2Name,
+            contact2Phone: formattedContact2Phone,
+            deliveryNotes: deliveryNotes.trim(),
             subtotal: preTaxSubtotal,
             serviceCharge,
             deliveryFee,
             gstAmount,
             grandTotal,
+            billingContactName: resolvedBillingContactName,
+            billingContactEmail: resolvedBillingContactEmail,
+            billingContactPhone: resolvedBillingContactPhone,
           })
         );
 
@@ -1157,14 +1285,7 @@ export default function CateringBuilder({
         });
       });
 
-      const [firstName, ...restName] = contactName.trim().split(" ");
-      const lastName = restName.join(" ") || "-";
-
-      const fullStreetAddress = [addressLine1.trim(), unitNumber.trim()]
-        .filter(Boolean)
-        .join(", ");
-
-      // 6. Create isolated checkout directly (no restricted customItems)
+      // 6. Create isolated checkout directly (uses formattedContact1Name, billingStreetAddress, effectiveBillingPostal from top of handler)
       const createdCart = await wixClient.cartV2.createCart({
         catalogItems: lineItems,
         cart: {
@@ -1172,7 +1293,7 @@ export default function CateringBuilder({
             email: contactEmail.trim(),
             firstName,
             lastName,
-            phone: contactPhone.trim(),
+            phone: formattedContact1Phone,
           },
           deliveryInfo: {
             address: {
@@ -1183,8 +1304,8 @@ export default function CateringBuilder({
           },
           paymentInfo: {
             billingAddress: {
-              addressLine1: fullStreetAddress,
-              postalCode: postalCode.trim(),
+              addressLine1: billingStreetAddress,
+              postalCode: effectiveBillingPostal,
               country: "SG",
             },
           },
@@ -1231,13 +1352,27 @@ export default function CateringBuilder({
 
       const deliveryAddress = [
         addressLine1.trim(),
+        buildingName.trim(),
         unitNumber.trim(),
         postalCode.trim() ? `Singapore ${postalCode.trim()}` : "",
       ]
         .filter(Boolean)
         .join(", ");
 
-      // Save current selections before leaving Next.js
+      const billingAddress = billingSameAsDelivery
+        ? deliveryAddress
+        : [
+            billingAddressLine1.trim(),
+            billingBuildingName.trim(),
+            billingUnitNumber.trim(),
+            billingPostalCode.trim()
+              ? `Singapore ${billingPostalCode.trim()}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(", ");
+
+      // Save ALL Step 1–3 selections (including billingAddress & paymentMethod) before leaving Next.js
       sessionStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
@@ -1252,19 +1387,32 @@ export default function CateringBuilder({
           menuSelections: resolvedMenuSelections,
           eventDate,
           eventTime,
-          contactName,
+          contactName: formattedContact1Name,
           contactEmail,
-          contactPhone,
+          contactPhone: formattedContact1Phone,
           postalCode,
           addressLine1,
+          buildingName,
           unitNumber,
           deliveryAddress,
+          billingSameAsDelivery,
+          billingPostalCode,
+          billingAddressLine1,
+          billingBuildingName,
+          billingUnitNumber,
+          billingAddress,
+          contact2Name: formattedContact2Name,
+          contact2Phone: formattedContact2Phone,
           deliveryNotes,
+          paymentMethod, // "card" | "paynow"
           subtotal: preTaxSubtotal,
           serviceCharge,
           deliveryFee,
           gstAmount,
           grandTotal,
+          billingContactName: resolvedBillingContactName,
+          billingContactEmail: resolvedBillingContactEmail,
+          billingContactPhone: resolvedBillingContactPhone,
         })
       );
 
@@ -2151,7 +2299,12 @@ export default function CateringBuilder({
                         const checked = e.target.checked;
                         setBillingSameAsDelivery(checked);
                         if (!checked) {
-                          // Pre-populate editable billing fields with current delivery values when unchecked
+                          // Pre-populate editable billing contact & address when unchecked
+                          setBillingContactTitle(contact1Title);
+                          setBillingContactName(contactName);
+                          setBillingContactEmail(contactEmail);
+                          setBillingContactCountryCode(contact1CountryCode);
+                          setBillingContactPhone(contactPhone);
                           setBillingPostalCode(postalCode);
                           setBillingAddressLine1(addressLine1);
                           setBillingBuildingName(buildingName);
@@ -2163,10 +2316,99 @@ export default function CateringBuilder({
                     Billing details are the same as delivery
                   </label>
 
+                  {/* Billing Contact Sub-Fields */}
+                  <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-2">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Billing Contact Name *
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          disabled={billingSameAsDelivery}
+                          value={displayedBillingContactTitle}
+                          onChange={(e) =>
+                            setBillingContactTitle(e.target.value)
+                          }
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        >
+                          {["Mr", "Ms", "Mrs", "Mdm", "Dr"].map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          disabled={billingSameAsDelivery}
+                          placeholder="Accounts / Finance Name"
+                          value={displayedBillingContactName}
+                          onChange={(e) =>
+                            setBillingContactName(e.target.value)
+                          }
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700">
+                        Billing Mobile *
+                      </label>
+                      <div className="mt-1 flex gap-2">
+                        <select
+                          disabled={billingSameAsDelivery}
+                          value={displayedBillingContactCode}
+                          onChange={(e) =>
+                            setBillingContactCountryCode(e.target.value)
+                          }
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm font-medium focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        >
+                          <option value="+65">+65</option>
+                          <option value="+60">+60</option>
+                          <option value="+62">+62</option>
+                          <option value="+1">+1</option>
+                          <option value="+44">+44</option>
+                        </select>
+                        <input
+                          type="tel"
+                          disabled={billingSameAsDelivery}
+                          placeholder="9123 4567"
+                          value={displayedBillingContactPhone}
+                          onChange={(e) =>
+                            setBillingContactPhone(e.target.value)
+                          }
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="max-w-md">
+                    <label className="block text-sm font-medium text-gray-700">
+                      Billing Email Address *
+                    </label>
+                    <input
+                      type="email"
+                      disabled={billingSameAsDelivery}
+                      placeholder="accounts@company.com"
+                      value={displayedBillingContactEmail}
+                      onChange={(e) =>
+                        setBillingContactEmail(e.target.value)
+                      }
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                  </div>
+
+                  {/* Billing Address Sub-Fields */}
                   <div className="space-y-4 pt-1">
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Postal code *
+                        Postal code *{" "}
+                        {!billingSameAsDelivery && lookingUpBillingPostal && (
+                          <span className="ml-1 text-xs font-normal text-gray-500">
+                            Looking up...
+                          </span>
+                        )}
                       </label>
                       <input
                         type="text"
@@ -2182,6 +2424,11 @@ export default function CateringBuilder({
                         }
                         className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                       />
+                      {!billingSameAsDelivery && billingPostalError && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {billingPostalError}
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -2622,7 +2869,7 @@ export default function CateringBuilder({
                             key={tier._id}
                             type="button"
                             onClick={() => handleTierChange(tier)}
-                            className={`cursor-pointer flex rounded-xl border p-4 text-left transition ${
+                            className={`cursor-pointer flex justify-between rounded-xl border p-4 text-left transition ${
                               active
                                 ? "border-black bg-black text-white"
                                 : "border-gray-200 hover:border-gray-400"

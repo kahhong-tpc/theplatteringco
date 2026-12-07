@@ -1,5 +1,13 @@
+// app/api/orders/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { wixAdminClient } from "@/lib/wixAdmin";
+import {
+  renderCateringPdfsToBuffers,
+  type CateringCmsOrderData,
+} from "@/lib/pdf/CateringDocumentTemplates";
+import { uploadPdfToWixMedia } from "@/lib/wixMediaUpload";
+
+export const runtime = "nodejs";
 
 const COLLECTION_ID = "CateringOrders";
 
@@ -263,7 +271,20 @@ export async function POST(req: NextRequest) {
 
     const orderId = String(body.orderId || checkoutId).trim();
 
-    const inserted = await wixAdminClient.items.insert(COLLECTION_ID, {
+    const normalizedPaymentMethod = body.paymentMethod
+      ? String(body.paymentMethod).trim()
+      : "Credit Card";
+
+    const paidDateStr =
+      normalizedPaymentMethod === "Corporate Invoice"
+        ? ""
+        : new Date().toLocaleDateString("en-SG", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          });
+
+    const recordPayload = {
       title: orderId, // Links Order ID to Wix CMS's primary Title field
       checkoutId: String(checkoutId),
       memberId: body.memberId ? String(body.memberId).trim() : "",
@@ -277,6 +298,24 @@ export async function POST(req: NextRequest) {
       deliveryAddress: body.deliveryAddress
         ? String(body.deliveryAddress).trim()
         : "",
+      billingAddress: body.billingAddress
+        ? String(body.billingAddress).trim()
+        : body.deliveryAddress
+        ? String(body.deliveryAddress).trim()
+        : "",
+      billingContactName: body.billingContactName
+        ? String(body.billingContactName).trim()
+        : body.customerName
+        ? String(body.customerName).trim()
+        : "",
+      billingContactEmail: body.billingContactEmail
+        ? String(body.billingContactEmail).trim().toLowerCase()
+        : String(customerEmail).trim().toLowerCase(),
+      billingContactPhone: body.billingContactPhone
+        ? String(body.billingContactPhone).trim()
+        : body.customerPhone
+        ? String(body.customerPhone).trim()
+        : "",
       menuSelections: normalizeMenuSelections(body.menuSelections),
       presentationTitle: body.presentationTitle
         ? String(body.presentationTitle).trim()
@@ -288,10 +327,90 @@ export async function POST(req: NextRequest) {
       gstAmount: Number(body.gstAmount || 0),
       grandTotal: Number(body.grandTotal || 0),
       pointsEarned: Number(body.pointsEarned || 0),
+      paymentMethod: normalizedPaymentMethod,
+      paidDate: paidDateStr,
       status: body.status || "Confirmed",
+      contact2Name: body.contact2Name ? String(body.contact2Name).trim() : "",
+      contact2Phone: body.contact2Phone ? String(body.contact2Phone).trim() : "",
+      deliveryNotes: body.deliveryNotes ? String(body.deliveryNotes).trim() : "",
+    };
+
+    const inserted = await wixAdminClient.items.insert(
+      COLLECTION_ID,
+      recordPayload
+    );
+
+    const insertedId = String(inserted._id || orderId);
+    const createdDateStr = inserted._createdDate
+      ? new Date(inserted._createdDate).toISOString()
+      : new Date().toISOString();
+
+    // Generate & upload Quotation, Tax Invoice, and Receipt PDFs
+    const pdfData: CateringCmsOrderData = {
+      _id: insertedId,
+      _createdDate: createdDateStr,
+      orderNumber: orderId,
+      checkoutId: String(checkoutId),
+      customerName: recordPayload.customerName,
+      customerEmail: recordPayload.customerEmail,
+      customerPhone: recordPayload.customerPhone,
+      contact2Name: recordPayload.contact2Name,
+      contact2Phone: recordPayload.contact2Phone,
+      deliveryNotes: recordPayload.deliveryNotes,
+      billingContactName: recordPayload.billingContactName,
+      billingContactEmail: recordPayload.billingContactEmail,
+      billingContactPhone: recordPayload.billingContactPhone,
+      billingAddress: recordPayload.billingAddress,
+      deliveryAddress: recordPayload.deliveryAddress,
+      packageTitle: recordPayload.packageTitle,
+      pax: recordPayload.pax,
+      eventDate: recordPayload.eventDate || "",
+      eventTime: recordPayload.eventTime || "",
+      menuSelections: recordPayload.menuSelections,
+      presentationTitle: recordPayload.presentationTitle,
+      addOnsSummary: recordPayload.addOnsSummary,
+      subtotal: recordPayload.subtotal,
+      deliveryFee: recordPayload.deliveryFee,
+      serviceCharge: recordPayload.serviceCharge,
+      gstAmount: recordPayload.gstAmount,
+      grandTotal: recordPayload.grandTotal,
+      paymentMethod: normalizedPaymentMethod,
+      paidDate: paidDateStr || undefined,
+    };
+
+    const { quotationBuffer, invoiceBuffer, receiptBuffer } =
+      await renderCateringPdfsToBuffers(pdfData);
+
+    const [quotationFile, invoiceFile, receiptFile] = await Promise.all([
+      uploadPdfToWixMedia({
+        pdfBuffer: quotationBuffer,
+        fileName: `QUO-CAT-${orderId}.pdf`,
+      }),
+      uploadPdfToWixMedia({
+        pdfBuffer: invoiceBuffer,
+        fileName: `INV-CAT-${orderId}.pdf`,
+      }),
+      uploadPdfToWixMedia({
+        pdfBuffer: receiptBuffer,
+        fileName: `REC-CAT-${orderId}.pdf`,
+      }),
+    ]);
+
+    const updated = await wixAdminClient.items.update(COLLECTION_ID, {
+      ...recordPayload,
+      _id: insertedId,
+      quotationUrl: quotationFile.fileUrl,
+      invoiceUrl: invoiceFile.fileUrl,
+      receiptUrl: receiptFile.fileUrl,
     });
 
-    return NextResponse.json({ saved: true, order: inserted });
+    return NextResponse.json({
+      saved: true,
+      order: updated,
+      quotationUrl: quotationFile.fileUrl,
+      invoiceUrl: invoiceFile.fileUrl,
+      receiptUrl: receiptFile.fileUrl,
+    });
   } catch (err: any) {
     console.error("POST /api/orders error:", err);
     return NextResponse.json(

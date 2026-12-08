@@ -2,7 +2,62 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerWixClient } from "@/lib/wixClientServer";
 import { wixAdminClient } from "@/lib/wixAdmin";
-import { awardPointsForOrder } from "@/lib/loyalty";
+import { awardPointsForOrder, type LoyaltyOrderType } from "@/lib/loyalty";
+
+function resolveOrderType(
+  rawBodyType: unknown,
+  order?: any
+): LoyaltyOrderType {
+  const explicit = String(
+    rawBodyType ||
+      order?.orderType ||
+      order?.channelInfo?.externalOrderId ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (explicit === "delivery" || explicit.startsWith("dlv")) {
+    return "Delivery";
+  }
+  if (explicit === "catering" || explicit.startsWith("cat")) {
+    return "Catering";
+  }
+
+  // Fallback: inspect Wix order customFields or lineItems
+  const customFields: any[] = Array.isArray(order?.customFields)
+    ? order.customFields
+    : [];
+  if (
+    customFields.some((f) =>
+      String(f?.title || f?.translatedTitle || "")
+        .toLowerCase()
+        .includes("delivery")
+    )
+  ) {
+    return "Delivery";
+  }
+
+  const lineItems: any[] = Array.isArray(order?.lineItems)
+    ? order.lineItems
+    : [];
+  if (
+    lineItems.some((item) => {
+      const itemName = String(
+        item?.productName?.original || item?.name || ""
+      ).toLowerCase();
+      return (
+        itemName.includes("[delivery]") ||
+        itemName.includes("standard delivery") ||
+        itemName.includes("delivery fee")
+      );
+    })
+  ) {
+    return "Delivery";
+  }
+
+  return "Catering";
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,6 +65,7 @@ export async function POST(req: NextRequest) {
     const {
       checkoutId,
       orderId,
+      orderType: bodyOrderType,
       memberId: bodyMemberId = "",
       fallbackTotal,
       name: bodyName = "",
@@ -25,7 +81,10 @@ export async function POST(req: NextRequest) {
         resolvedMember = res?.member || null;
       }
     } catch (authErr) {
-      console.warn("[loyalty/award] Session auth lookup failed, trying fallback memberId:", authErr);
+      console.warn(
+        "[loyalty/award] Session auth lookup failed, trying fallback memberId:",
+        authErr
+      );
     }
 
     if (!resolvedMember?._id && bodyMemberId) {
@@ -35,12 +94,18 @@ export async function POST(req: NextRequest) {
         );
         resolvedMember = (memberRes as any)?.member || memberRes || null;
       } catch (memberErr) {
-        console.warn("[loyalty/award] Admin getMember fallback failed:", memberErr);
+        console.warn(
+          "[loyalty/award] Admin getMember fallback failed:",
+          memberErr
+        );
       }
     }
 
     if (!resolvedMember?._id) {
-      return NextResponse.json({ error: "Unauthorized / Member not found" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Unauthorized / Member not found" },
+        { status: 401 }
+      );
     }
 
     const referenceId = orderId || checkoutId;
@@ -53,6 +118,7 @@ export async function POST(req: NextRequest) {
 
     let totalPaid = Number(fallbackTotal) || 0;
     let orderNumber: string | undefined;
+    let fetchedOrder: any = null;
 
     let email = String(bodyEmail || "").trim();
     let name = String(bodyName || "").trim();
@@ -60,6 +126,7 @@ export async function POST(req: NextRequest) {
     if (orderId) {
       try {
         const order = await wixAdminClient.orders.getOrder(orderId);
+        fetchedOrder = order;
         totalPaid = Number(order?.priceSummary?.total?.amount ?? totalPaid);
         orderNumber = order?.number ? String(order.number) : undefined;
         email ||= order?.buyerInfo?.email?.trim() || "";
@@ -115,6 +182,8 @@ export async function POST(req: NextRequest) {
       resolvedMember.profile?.nickname?.trim() ||
       "";
 
+    const orderType = resolveOrderType(bodyOrderType, fetchedOrder);
+
     const result = await awardPointsForOrder({
       memberId: resolvedMember._id,
       name,
@@ -122,9 +191,10 @@ export async function POST(req: NextRequest) {
       orderId: referenceId,
       orderNumber,
       totalPaid,
+      orderType,
     });
 
-    return NextResponse.json(result);
+    return NextResponse.json({ ...result, orderType });
   } catch (err: any) {
     console.error("POST /api/loyalty/award error:", err);
     return NextResponse.json(

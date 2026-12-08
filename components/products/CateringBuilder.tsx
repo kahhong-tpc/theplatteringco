@@ -424,6 +424,7 @@ export default function CateringBuilder({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               checkoutId,
+              orderType: "Catering",
               memberId: resolvedMemberId,
               fallbackTotal: finalTotal,
               name: finalName,

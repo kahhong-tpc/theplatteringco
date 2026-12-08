@@ -1,6 +1,6 @@
 // app/api/webhooks/wix-order-paid/route.ts
 import { NextRequest, NextResponse } from "next/server";
-import { awardPointsForOrder } from "@/lib/loyalty";
+import { awardPointsForOrder, type LoyaltyOrderType } from "@/lib/loyalty";
 
 function parseWixWebhookBody(rawBody: string): any {
   const trimmed = rawBody.trim();
@@ -25,6 +25,56 @@ function parseWixWebhookBody(rawBody: string): any {
   }
 
   throw new Error("Unsupported webhook payload format");
+}
+
+function detectOrderType(order: any, payload: any): LoyaltyOrderType {
+  // 1. Explicit custom/external markers (if set by your delivery checkout)
+  const explicitType = String(
+    order?.orderType ||
+      payload?.orderType ||
+      order?.channelInfo?.externalOrderId ||
+      order?.buyerNote ||
+      ""
+  ).toLowerCase();
+
+  if (explicitType.includes("delivery") || explicitType.startsWith("dlv")) {
+    return "Delivery";
+  }
+  if (explicitType.includes("catering") || explicitType.startsWith("cat")) {
+    return "Catering";
+  }
+
+  // 2. Check customFields on the Wix eCom order (e.g. Delivery Date / Delivery Time)
+  const customFields: any[] = Array.isArray(order?.customFields)
+    ? order.customFields
+    : [];
+  const hasDeliveryField = customFields.some((f) => {
+    const label = String(f?.title || f?.translatedTitle || "").toLowerCase();
+    return label.includes("delivery");
+  });
+  if (hasDeliveryField) {
+    return "Delivery";
+  }
+
+  // 3. Check line items (e.g. standard delivery fee line item or "[Delivery]" product/collection)
+  const lineItems: any[] = Array.isArray(order?.lineItems)
+    ? order.lineItems
+    : [];
+  const hasDeliveryLineItem = lineItems.some((item) => {
+    const itemName = String(
+      item?.productName?.original || item?.name || ""
+    ).toLowerCase();
+    return (
+      itemName.includes("[delivery]") ||
+      itemName.includes("standard delivery") ||
+      itemName.includes("delivery fee")
+    );
+  });
+  if (hasDeliveryLineItem) {
+    return "Delivery";
+  }
+
+  return "Catering";
 }
 
 export async function POST(req: NextRequest) {
@@ -58,6 +108,8 @@ export async function POST(req: NextRequest) {
         0
     );
 
+    const orderType = detectOrderType(order, payload);
+
     if (!orderId) {
       return NextResponse.json(
         { error: "Missing orderId in webhook payload" },
@@ -81,9 +133,10 @@ export async function POST(req: NextRequest) {
       orderId,
       orderNumber,
       totalPaid,
+      orderType,
     });
 
-    return NextResponse.json({ received: true, ...result });
+    return NextResponse.json({ received: true, orderType, ...result });
   } catch (err: any) {
     console.error("Wix Order Paid webhook error:", err);
     return NextResponse.json(

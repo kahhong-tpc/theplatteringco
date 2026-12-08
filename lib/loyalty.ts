@@ -3,6 +3,8 @@ import { wixAdminClient } from "@/lib/wixAdmin";
 
 const POINTS_PER_DOLLAR = 1; // $1 SGD = 1 point
 
+export type LoyaltyOrderType = "Catering" | "Delivery";
+
 export interface LoyaltyAccount {
   _id?: string;
   title: string;
@@ -20,6 +22,7 @@ export interface LoyaltyTransaction {
   email: string;
   memberId: string;
   orderId: string;
+  orderType?: LoyaltyOrderType;
   type: "EARN" | "REDEEM" | "ADJUST";
   points: number;
   amountSpent: string;
@@ -39,6 +42,7 @@ export async function awardPointsForOrder({
   orderId,
   orderNumber,
   totalPaid,
+  orderType = "Catering",
 }: {
   memberId: string;
   name?: string;
@@ -46,6 +50,7 @@ export async function awardPointsForOrder({
   orderId: string;
   orderNumber?: string;
   totalPaid: number;
+  orderType?: LoyaltyOrderType;
 }) {
   const numericTotal = Number(totalPaid) || 0;
 
@@ -166,6 +171,13 @@ export async function awardPointsForOrder({
   }
 
   // 4. Record the transaction in LoyaltyTransactions with exact "$XXX.XX" formatting
+  const isDelivery =
+  String(orderType || "").trim().toLowerCase() === "delivery" ||
+  /^(dlv|del)/i.test(String(orderNumber || "").trim());
+
+  const normalizedOrderType: LoyaltyOrderType = isDelivery
+  ? "Delivery"
+  : "Catering";
   const formattedAmountSpent = `$${numericTotal.toFixed(2)}`;
   const displayOrder = orderNumber ? `#${orderNumber}` : orderId.slice(0, 8);
 
@@ -174,10 +186,11 @@ export async function awardPointsForOrder({
     email: resolvedFinalEmail,
     memberId,
     orderId,
+    orderType: normalizedOrderType,
     type: "EARN",
     points: pointsEarned,
     amountSpent: formattedAmountSpent,
-    description: `Earned ${pointsEarned} pts from Catering Order ${displayOrder} (${formattedAmountSpent})`,
+    description: `Earned ${pointsEarned} pts from ${normalizedOrderType} Order ${displayOrder} (${formattedAmountSpent})`,
   });
 
   return {
@@ -229,6 +242,12 @@ export async function getMemberLoyaltySummary(memberId: string) {
         ? rawAmount
         : `$${(Number(String(rawAmount ?? 0).replace(/[^0-9.-]/g, "")) || 0).toFixed(2)}`;
 
+    const inferredOrderType: LoyaltyOrderType =
+      item.orderType === "Delivery" ||
+      String(item.description || "").toLowerCase().includes("delivery order")
+        ? "Delivery"
+        : "Catering";
+
     return {
       _id: item._id,
       _createdDate: item._createdDate,
@@ -236,6 +255,7 @@ export async function getMemberLoyaltySummary(memberId: string) {
       email: item.email || "",
       memberId: item.memberId,
       orderId: item.orderId || "",
+      orderType: inferredOrderType,
       type: item.type || "EARN",
       points: Number(item.points) || 0,
       amountSpent: formattedAmount,

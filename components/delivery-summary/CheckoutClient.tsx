@@ -231,6 +231,7 @@ export default function CheckoutClient() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               checkoutId,
+              orderType: "Delivery",
               memberId: resolvedMemberId,
               fallbackTotal: finalTotal,
               name: finalName,

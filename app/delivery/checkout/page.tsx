@@ -1,4 +1,4 @@
-// app/checkout/page.tsx
+// app/delivery/checkout/page.tsx
 import type { Metadata } from "next";
 import CheckoutClient from "@/components/delivery-summary/CheckoutClient";
 

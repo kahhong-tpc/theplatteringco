@@ -72,9 +72,10 @@ function CheckoutContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          code: promoInput.trim(),
-          flowType: draft.flowType,
-          subtotal: draft.subtotal,
+            code: promoInput.trim(),
+            flowType: draft.flowType,
+            subtotal: draft.subtotal,
+            customerEmail: draft.customerEmail,
         }),
       });
       const data = await res.json();
@@ -151,10 +152,28 @@ function CheckoutContent() {
 
         window.location.href = returnUrl.toString();
       } else {
+        const existingDeliveryDraft = JSON.parse(
+          sessionStorage.getItem("delivery_checkout_draft") || "{}"
+        );
+        sessionStorage.setItem(
+          "delivery_checkout_draft",
+          JSON.stringify({
+            ...existingDeliveryDraft,
+            promoCode: appliedPromo?.code || "",
+            discountAmount,
+            grandTotal: finalGrandTotal,
+            paymentMethod,
+          })
+        );
         sessionStorage.removeItem("unified_checkout_draft");
-        window.location.href = `/delivery/order-confirmation?checkoutId=${encodeURIComponent(
-          draft.referenceId
-        )}`;
+
+        const targetPath = draft.returnPath || "/delivery/checkout";
+        const returnUrl = new URL(targetPath, window.location.origin);
+        returnUrl.searchParams.set("step", "4");
+        returnUrl.searchParams.set("checkoutId", draft.referenceId);
+        returnUrl.searchParams.set("total", finalGrandTotal.toFixed(2));
+
+        window.location.href = returnUrl.toString();
       }
     } catch (err: any) {
       setPayError(err?.message || "Unexpected error during payment test.");
@@ -343,7 +362,7 @@ function CheckoutContent() {
                 <dt>Subtotal</dt>
                 <dd>${draft.subtotal.toFixed(2)}</dd>
               </div>
-              {draft.surcharges.map((s) => (
+              {(draft.surcharges || []).map((s) => (
                 <div key={s.label} className="flex justify-between text-amber-700">
                   <dt>{s.label}</dt>
                   <dd>+${s.amount.toFixed(2)}</dd>

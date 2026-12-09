@@ -1,6 +1,7 @@
 // components/delivery-summary/CheckoutClient.tsx
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useDeliveryCart } from "@/context/DeliveryCartContext";
@@ -12,8 +13,8 @@ import { calculateDeliveryPricing } from "@/lib/deliveryPricing";
 import { getSavedDeliverySchedule } from "@/lib/deliverySchedule";
 import DeliveryOrderSummary from "@/components/delivery-summary/DeliveryOrderSummary";
 
-const WIX_STORES_APP_ID = "215238eb-22a5-4c36-9e7b-e7c08025e04e";
 const DELIVERY_DRAFT_KEY = "delivery_checkout_draft";
+const UNIFIED_DRAFT_KEY = "unified_checkout_draft";
 
 const TIME_SLOTS = [
   "11:00 AM – 12:00 PM (Lunch)",
@@ -23,6 +24,7 @@ const TIME_SLOTS = [
 ];
 
 export default function CheckoutClient() {
+  const router = useRouter();
   const { items, clearCart, isLoaded } = useDeliveryCart();
   const { isLoggedIn, member } = useAuth();
 
@@ -280,6 +282,11 @@ export default function CheckoutClient() {
               timeSlot: draft.timeSlot || "",
               items: Array.isArray(draft.items) ? draft.items : [],
               subtotal: Number(draft.subtotal || 0),
+              promoCode: draft.promoCode || "",
+              discountAmount: Number(draft.discountAmount || 0),
+              surchargesSummary: Array.isArray(draft.surcharges)
+                ? draft.surcharges
+                : [],
               deliveryFee: Number(draft.deliveryFee || 0),
               serviceCharge: Number(draft.serviceCharge || 0),
               gstAmount: Number(draft.gstAmount || 0),
@@ -429,6 +436,8 @@ export default function CheckoutClient() {
       : "";
 
   const saveDraftToSession = () => {
+    const referenceId = `DEL-${Date.now()}`;
+
     const formattedContact1Name =
       `${contact1Title} ${contactName.trim()}`.trim();
     const formattedContact1Phone = `${contact1CountryCode}${contactPhone
@@ -463,52 +472,124 @@ export default function CheckoutClient() {
           .filter(Boolean)
           .join(", ");
 
+    const mappedItems = items.map((item) => {
+      const variantTitle =
+        "variantTitle" in item ? (item as any).variantTitle : undefined;
+      return {
+        id: String(item.productId),
+        title: item.name,
+        name: item.name,
+        subtitle: variantTitle
+          ? `${variantTitle} • Qty ${item.quantity}`
+          : `Qty ${item.quantity} × $${item.price.toFixed(2)}`,
+        variantTitle,
+        choices: "choices" in item ? (item as any).choices : undefined,
+        quantity: item.quantity,
+        unitPrice: item.price,
+        lineTotal: Number((item.price * item.quantity).toFixed(2)),
+      };
+    });
+
+    const baseDeliveryFee = Math.max(
+      0,
+      Number((totalDeliveryFee - locationSurcharge.amount).toFixed(2))
+    );
+
+    const surcharges =
+      locationSurcharge.amount > 0
+        ? [
+            {
+              label: locationSurcharge.label,
+              amount: locationSurcharge.amount,
+            },
+          ]
+        : [];
+
+    const deliveryDraft = {
+      referenceId,
+      memberId: member?._id || "",
+      deliveryDate,
+      timeSlot,
+      postalCode,
+      addressLine1,
+      buildingName,
+      unitNumber,
+      contact1Title,
+      contactName,
+      contactEmail,
+      contact1CountryCode,
+      contactPhone,
+      contact2Title,
+      contact2Name,
+      contact2CountryCode,
+      contact2Phone,
+      deliveryNotes,
+      billingSameAsDelivery,
+      billingPostalCode,
+      billingAddressLine1,
+      billingBuildingName,
+      billingUnitNumber,
+      formattedContact1Name,
+      formattedContact1Phone,
+      formattedContact2Name,
+      formattedContact2Phone,
+      fullDeliveryAddress,
+      fullBillingAddress,
+      paymentMethod,
+      items: mappedItems,
+      subtotal: itemsSubtotal,
+      deliveryFee: totalDeliveryFee,
+      serviceCharge,
+      gstAmount,
+      grandTotal,
+    };
+
+    sessionStorage.setItem(DELIVERY_DRAFT_KEY, JSON.stringify(deliveryDraft));
+
+    // Payload consumed by app/checkout/page.tsx
     sessionStorage.setItem(
-      DELIVERY_DRAFT_KEY,
+      UNIFIED_DRAFT_KEY,
       JSON.stringify({
+        flowType: "delivery",
+        referenceId,
+        returnPath: window.location.pathname,
+        preferredPaymentMethod: paymentMethod,
         memberId: member?._id || "",
-        deliveryDate,
-        timeSlot,
-        postalCode,
-        addressLine1,
-        buildingName,
-        unitNumber,
-        contact1Title,
-        contactName,
-        contactEmail,
-        contact1CountryCode,
-        contactPhone,
-        contact2Title,
-        contact2Name,
-        contact2CountryCode,
-        contact2Phone,
-        deliveryNotes,
-        billingSameAsDelivery,
-        billingPostalCode,
-        billingAddressLine1,
-        billingBuildingName,
-        billingUnitNumber,
-        formattedContact1Name,
-        formattedContact1Phone,
-        formattedContact2Name,
-        formattedContact2Phone,
-        fullDeliveryAddress,
-        fullBillingAddress,
-        paymentMethod,
-        items: items.map((item) => ({
-          name: item.name,
-          variantTitle:
-            "variantTitle" in item ? (item as any).variantTitle : undefined,
-          choices: "choices" in item ? (item as any).choices : undefined,
-          quantity: item.quantity,
-          unitPrice: item.price,
-          lineTotal: Number((item.price * item.quantity).toFixed(2)),
-        })),
+        customerName: formattedContact1Name,
+        customerEmail: contactEmail.trim(),
+        customerPhone: formattedContact1Phone,
+        deliveryAddress: fullDeliveryAddress,
+        billingAddress: fullBillingAddress,
+        items: mappedItems,
+        surcharges,
         subtotal: itemsSubtotal,
-        deliveryFee: totalDeliveryFee,
+        deliveryFee: baseDeliveryFee,
         serviceCharge,
         gstAmount,
         grandTotal,
+        rawOrderPayload: {
+          orderType: "DELIVERY",
+          checkoutId: referenceId,
+          orderId: referenceId,
+          memberId: member?._id || "",
+          customerName: formattedContact1Name,
+          customerEmail: contactEmail.trim(),
+          customerPhone: formattedContact1Phone,
+          contact2Name: formattedContact2Name,
+          contact2Phone: formattedContact2Phone,
+          deliveryNotes: deliveryNotes.trim(),
+          deliveryAddress: fullDeliveryAddress,
+          billingAddress: fullBillingAddress,
+          deliveryDate,
+          timeSlot,
+          items: mappedItems,
+          subtotal: itemsSubtotal,
+          deliveryFee: totalDeliveryFee,
+          serviceCharge,
+          gstAmount,
+          grandTotal,
+          paymentMethod: paymentMethod === "paynow" ? "PayNow" : "Credit Card",
+        },
       })
     );
   };
@@ -552,178 +633,14 @@ export default function CheckoutClient() {
         return;
       }
 
-      // Ensure guest visitor tokens exist before calling cartV2
-      if (!wixClient.auth.loggedIn()) {
-        const currentTokens = wixClient.auth.getTokens();
-        if (!currentTokens?.accessToken?.value) {
-          const tokens = await wixClient.auth.generateVisitorTokens();
-          wixClient.auth.setTokens(tokens);
-        }
-      }
-
-      // 2. Map Delivery Cart items (splitting `${productId}__${variantId}` composite IDs)
-      const lineItems: any[] = items.map((item) => {
-        const [catalogItemId, rawVariantId] = String(item.productId).split("__");
-        const hasRealVariantId =
-          Boolean(rawVariantId) && !rawVariantId.startsWith("choice_");
-        const choices =
-          "choices" in item &&
-          item.choices &&
-          Object.keys(item.choices).length > 0
-            ? item.choices
-            : undefined;
-
-        return {
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId,
-            ...(hasRealVariantId
-              ? { options: { variantId: rawVariantId } }
-              : choices
-              ? { options: { choices } }
-              : {}),
-          },
-          quantity: item.quantity,
-        };
-      });
-
-      // 3. Add Delivery Fee + Location Surcharge + Service Charge + GST via $1 & $0.01 custom catalog items
-      const customDollarProductId =
-        process.env.NEXT_PUBLIC_WIX_CUSTOM_DOLLAR_PRODUCT_ID;
-      const customCentProductId =
-        process.env.NEXT_PUBLIC_WIX_CUSTOM_ADDON_PRODUCT_ID;
-
-      const extraCents = Math.round(
-        (totalDeliveryFee + serviceCharge + gstAmount) * 100
-      );
-      const wholeDollars = Math.floor(extraCents / 100);
-      const remainingCents = extraCents % 100;
-
-      if (wholeDollars > 0) {
-        if (!customDollarProductId) {
-          throw new Error(
-            "Missing NEXT_PUBLIC_WIX_CUSTOM_DOLLAR_PRODUCT_ID for checkout."
-          );
-        }
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: customDollarProductId,
-          },
-          quantity: wholeDollars,
-        });
-      }
-
-      if (remainingCents > 0) {
-        if (!customCentProductId) {
-          throw new Error(
-            "Missing NEXT_PUBLIC_WIX_CUSTOM_ADDON_PRODUCT_ID for checkout."
-          );
-        }
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: customCentProductId,
-          },
-          quantity: remainingCents,
-        });
-      }
-
-      const formattedContact1Name =
-        `${contact1Title} ${contactName.trim()}`.trim();
-      const [firstName, ...restName] = formattedContact1Name.split(" ");
-      const lastName = restName.join(" ") || "-";
-
-      const formattedContact1Phone = `${contact1CountryCode}${contactPhone
-        .trim()
-        .replace(/^0+/, "")}`;
-
-      const fullStreetAddress = [
-        addressLine1.trim(),
-        buildingName.trim(),
-        unitNumber.trim(),
-      ]
-        .filter(Boolean)
-        .join(", ");
-
-      const billingStreetAddress = billingSameAsDelivery
-        ? fullStreetAddress
-        : [
-            billingAddressLine1.trim(),
-            billingBuildingName.trim(),
-            billingUnitNumber.trim(),
-          ]
-            .filter(Boolean)
-            .join(", ");
-
-      const effectiveBillingPostal = billingSameAsDelivery
-        ? postalCode.trim()
-        : billingPostalCode.trim();
-
-      // 4. Create Wix Cart V2
-      const createdCart = await wixClient.cartV2.createCart({
-        catalogItems: lineItems,
-        cart: {
-          customerInfo: {
-            email: contactEmail.trim(),
-            firstName,
-            lastName,
-            phone: formattedContact1Phone,
-          },
-          deliveryInfo: {
-            address: {
-              addressLine1: fullStreetAddress,
-              postalCode: postalCode.trim(),
-              country: "SG",
-            },
-          },
-          paymentInfo: {
-            billingAddress: {
-              addressLine1: billingStreetAddress,
-              postalCode: effectiveBillingPostal,
-              country: "SG",
-            },
-          },
-        },
-      });
-
-      if (!createdCart?._id) {
-        throw new Error("Failed to create Cart V2.");
-      }
-
-      const exactCheckoutTotal = grandTotal.toFixed(2);
+      // 2. Save unified draft and navigate to custom /checkout page
       saveDraftToSession();
-
-      const successUrl = new URL(
-        window.location.origin + window.location.pathname
-      );
-      successUrl.searchParams.set("step", "4");
-      successUrl.searchParams.set("checkoutId", createdCart._id);
-      successUrl.searchParams.set("total", exactCheckoutTotal);
-
-      const returnUrl = new URL(window.location.href);
-      returnUrl.searchParams.set("step", "4");
-      returnUrl.searchParams.set("checkoutId", createdCart._id);
-      returnUrl.searchParams.set("total", exactCheckoutTotal);
-
-      const { redirectSession } =
-        await wixClient.redirects.createRedirectSession({
-          ecomCheckout: { checkoutId: createdCart._id },
-          callbacks: {
-            thankYouPageUrl: successUrl.toString(),
-            postFlowUrl: returnUrl.toString(),
-          },
-        });
-
-      if (redirectSession?.fullUrl) {
-        window.location.href = redirectSession.fullUrl;
-      }
+      router.push("/checkout?type=delivery");
     } catch (err: any) {
       console.error("Checkout error:", err);
       setCheckoutError(
         err?.message || "Unable to proceed to checkout. Please try again."
       );
-    } finally {
       setLoading(false);
     }
   };

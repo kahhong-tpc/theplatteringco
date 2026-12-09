@@ -26,6 +26,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (promoCode && orderPayload?.customerEmail) {
+        await fetch("https://www.wixapis.com/wix-data/v2/items", {
+            method: "POST",
+            headers: {
+            Authorization: process.env.WIX_API_KEY || "",
+            "wix-site-id": process.env.WIX_SITE_ID || "",
+            "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+            dataCollectionId: "PromoRedemptions",
+            dataItem: {
+                data: {
+                    code: promoCode.trim().toUpperCase(),
+                    customerEmail: orderPayload.customerEmail.trim().toLowerCase(),
+                    orderId: referenceId,
+                    redeemedAt: { $date: new Date().toISOString() },
+                },
+            },
+            }),
+        });
+    }
+
     const numericAmount = Number(amount) || 0;
     const orderType: LoyaltyOrderType =
       flowType === "delivery" ? "Delivery" : "Catering";

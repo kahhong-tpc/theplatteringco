@@ -704,12 +704,20 @@ export default function AccountPage() {
                     Manage your upcoming catering events, orders, and rewards.
                   </p>
                 </div>
-                <Link
-                  href="/catering"
-                  className="rounded-lg bg-black px-4 py-2.5 text-xs font-semibold text-white hover:bg-gray-800"
-                >
-                  + New Catering Order
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                    <Link
+                      href="/delivery"
+                      className="rounded-lg bg-black px-4 py-2.5 text-xs font-semibold text-white hover:bg-gray-800"
+                    >
+                      + New Delivery Order
+                    </Link>
+                    <Link
+                      href="/catering"
+                      className="rounded-lg bg-black px-4 py-2.5 text-xs font-semibold text-white hover:bg-gray-800"
+                    >
+                      + New Catering Order
+                    </Link>
+                </div>
               </div>
 
               {/* KPI Summary Cards */}

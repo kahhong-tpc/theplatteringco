@@ -1,11 +1,11 @@
 // app/checkout/page.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { UnifiedCheckoutDraft } from "@/types/checkout";
 
-export default function CustomCheckoutPage() {
+function CheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const flowType = searchParams.get("type") === "delivery" ? "delivery" : "catering";
@@ -93,74 +93,74 @@ export default function CustomCheckoutPage() {
     }
   }
 
-    async function handleSimulatePayment(outcome: "success" | "failed") {
-        if (!draft) return;
-        setSubmitting(true);
-        setPayError("");
+  async function handleSimulatePayment(outcome: "success" | "failed") {
+    if (!draft) return;
+    setSubmitting(true);
+    setPayError("");
 
-        try {
-        const updatedOrderPayload = {
-            ...draft.rawOrderPayload,
-            promoCode: appliedPromo?.code || "",
-            discountAmount,
-            grandTotal: finalGrandTotal,
-            paymentMethod: paymentMethod === "paynow" ? "PayNow" : "Credit Card",
-        };
+    try {
+      const updatedOrderPayload = {
+        ...draft.rawOrderPayload,
+        promoCode: appliedPromo?.code || "",
+        discountAmount,
+        grandTotal: finalGrandTotal,
+        paymentMethod: paymentMethod === "paynow" ? "PayNow" : "Credit Card",
+      };
 
-        const res = await fetch("/api/checkout/simulate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-            outcome,
-            referenceId: draft.referenceId,
-            flowType: draft.flowType,
-            amount: finalGrandTotal,
-            paymentMethod,
-            promoCode: appliedPromo?.code || "",
-            discountAmount,
-            orderPayload: updatedOrderPayload,
-            }),
-        });
+      const res = await fetch("/api/checkout/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          outcome,
+          referenceId: draft.referenceId,
+          flowType: draft.flowType,
+          amount: finalGrandTotal,
+          paymentMethod,
+          promoCode: appliedPromo?.code || "",
+          discountAmount,
+          orderPayload: updatedOrderPayload,
+        }),
+      });
 
-        const data = await res.json();
+      const data = await res.json();
 
-        if (!res.ok || !data.success) {
-            setPayError(data.error || "Payment failed. Please try again.");
-            setSubmitting(false);
-            return;
+      if (!res.ok || !data.success) {
+        setPayError(data.error || "Payment failed. Please try again.");
+        setSubmitting(false);
+        return;
+      }
+
+      // Sync draft for Step 4 confirmation & /api/orders saving
+      if (draft.flowType === "catering") {
+        sessionStorage.setItem(
+          "catering_guest_draft",
+          JSON.stringify(updatedOrderPayload)
+        );
+        if (data.loyalty) {
+          sessionStorage.setItem(
+            "catering_loyalty_award",
+            JSON.stringify(data.loyalty)
+          );
         }
+        sessionStorage.removeItem("unified_checkout_draft");
 
-        // Sync draft for Step 4 confirmation & /api/orders saving
-        if (draft.flowType === "catering") {
-            sessionStorage.setItem(
-                "catering_guest_draft",
-                JSON.stringify(updatedOrderPayload)
-            );
-            if (data.loyalty) {
-                sessionStorage.setItem(
-                    "catering_loyalty_award",
-                    JSON.stringify(data.loyalty)
-                );
-            }
-            sessionStorage.removeItem("unified_checkout_draft");
+        const targetPath = draft.returnPath || "/catering";
+        const returnUrl = new URL(targetPath, window.location.origin);
+        returnUrl.searchParams.set("step", "4");
+        returnUrl.searchParams.set("checkoutId", draft.referenceId);
 
-            const targetPath = draft.returnPath || "/catering";
-            const returnUrl = new URL(targetPath, window.location.origin);
-            returnUrl.searchParams.set("step", "4");
-            returnUrl.searchParams.set("checkoutId", draft.referenceId);
-
-            window.location.href = returnUrl.toString();
-        } else {
-            sessionStorage.removeItem("unified_checkout_draft");
-            window.location.href = `/delivery/order-confirmation?checkoutId=${encodeURIComponent(
-            draft.referenceId
-            )}`;
-        }
-        } catch (err: any) {
-            setPayError(err?.message || "Unexpected error during payment test.");
-            setSubmitting(false);
-        }
+        window.location.href = returnUrl.toString();
+      } else {
+        sessionStorage.removeItem("unified_checkout_draft");
+        window.location.href = `/delivery/order-confirmation?checkoutId=${encodeURIComponent(
+          draft.referenceId
+        )}`;
+      }
+    } catch (err: any) {
+      setPayError(err?.message || "Unexpected error during payment test.");
+      setSubmitting(false);
     }
+  }
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
@@ -172,17 +172,17 @@ export default function CustomCheckoutPage() {
           <h1 className="mt-1 text-2xl font-bold text-gray-900">Review & Pay</h1>
         </div>
         <button
-            type="button"
-            onClick={() => {
-                if (draft.flowType === "catering" && draft.returnPath) {
-                window.location.href = `${draft.returnPath}?step=3`;
-                } else {
-                router.back();
-                }
-            }}
-            className="rounded-lg border border-gray-300 px-3.5 py-2 text-xs font-semibold text-gray-700 hover:border-black"
-            >
-            ← Back to Edit
+          type="button"
+          onClick={() => {
+            if (draft.flowType === "catering" && draft.returnPath) {
+              window.location.href = `${draft.returnPath}?step=3`;
+            } else {
+              router.back();
+            }
+          }}
+          className="rounded-lg border border-gray-300 px-3.5 py-2 text-xs font-semibold text-gray-700 hover:border-black"
+        >
+          ← Back to Edit
         </button>
       </div>
 
@@ -382,5 +382,19 @@ export default function CustomCheckoutPage() {
         </aside>
       </div>
     </main>
+  );
+}
+
+export default function CustomCheckoutPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-2xl px-4 py-20 text-center text-sm text-gray-600">
+          Loading checkout...
+        </main>
+      }
+    >
+      <CheckoutContent />
+    </Suspense>
   );
 }

@@ -227,22 +227,25 @@ function normalizeDeliveryItems(raw: any): DeliveryOrderLineItem[] {
     .filter((item) => Boolean(item.name));
 }
 
-// GET /api/orders?email=alex@company.com
+// GET /api/orders?email=alex@company.com OR ?checkoutId=CAT-123
 export async function GET(req: NextRequest) {
   try {
+    const checkoutId = req.nextUrl.searchParams.get("checkoutId")?.trim();
     const email = req.nextUrl.searchParams.get("email")?.trim().toLowerCase();
-    if (!email) {
-      return NextResponse.json({ orders: [] }, { status: 200 });
+
+    if (!checkoutId && !email) {
+      return NextResponse.json({ orders: [], order: null }, { status: 200 });
     }
 
-    const res = await wixAdminClient.items
-      .query(CATERING_COLLECTION_ID)
-      .eq("customerEmail", email)
-      .descending("_createdDate")
-      .limit(100)
-      .find();
+    let query = wixAdminClient.items.query(CATERING_COLLECTION_ID);
+    if (checkoutId) {
+      query = query.eq("checkoutId", checkoutId).limit(1);
+    } else if (email) {
+      query = query.eq("customerEmail", email).descending("_createdDate").limit(100);
+    }
 
-    // Inside GET /api/orders in app/api/orders/route.ts
+    const res = await query.find();
+
     const orders = (res.items || []).map((item: any) => {
       const data = item.data || item;
       const resolvedOrderType =
@@ -269,7 +272,10 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ orders });
+    return NextResponse.json({
+      orders,
+      order: orders[0] || null,
+    });
   } catch (err: any) {
     console.error("GET /api/orders error:", err);
     return NextResponse.json(
@@ -293,7 +299,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isDeliveryOrder =
-      body.orderType === "DELIVERY" ||
+      String(body.orderType || "").toUpperCase() === "DELIVERY" ||
       (Array.isArray(body.items) && body.items.length > 0);
 
     const targetCollection = isDeliveryOrder
@@ -380,6 +386,7 @@ export async function POST(req: NextRequest) {
           : body.customerPhone
           ? String(body.customerPhone).trim()
           : "",
+        menuSelections: deliveryItems,
         addOnsSummary: deliveryItems.map((item) => ({
           name: item.variantTitle
             ? `${item.name} (${item.variantTitle})`
@@ -387,6 +394,11 @@ export async function POST(req: NextRequest) {
           quantity: item.quantity,
           price: item.lineTotal,
         })),
+        promoCode: body.promoCode ? String(body.promoCode).trim() : "",
+        discountAmount: Number(body.discountAmount || 0),
+        surchargesSummary: Array.isArray(body.surchargesSummary)
+          ? body.surchargesSummary
+          : [],
         subtotal: Number(body.subtotal || 0),
         deliveryFee: Number(body.deliveryFee || 0),
         serviceCharge: Number(body.serviceCharge || 0),
@@ -527,6 +539,11 @@ export async function POST(req: NextRequest) {
         ? String(body.presentationTitle).trim()
         : "",
       addOnsSummary: normalizeAddOnsSummary(body.addOnsSummary),
+      promoCode: body.promoCode ? String(body.promoCode).trim() : "",
+      discountAmount: Number(body.discountAmount || 0),
+      surchargesSummary: Array.isArray(body.surchargesSummary)
+        ? body.surchargesSummary
+        : [],
       subtotal: Number(body.subtotal || 0),
       deliveryFee: Number(body.deliveryFee || 0),
       serviceCharge: Number(body.serviceCharge || 0),
@@ -581,6 +598,7 @@ export async function POST(req: NextRequest) {
       grandTotal: recordPayload.grandTotal,
       paymentMethod: normalizedPaymentMethod,
       paidDate: paidDateStr || undefined,
+      surchargesSummary: recordPayload.surchargesSummary,
     };
 
     const { quotationBuffer, invoiceBuffer, receiptBuffer } =

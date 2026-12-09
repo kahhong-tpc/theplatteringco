@@ -11,6 +11,7 @@ import { MenuSection } from "@/lib/catering";
 import WheelTimePicker from "@/components/ui/WheelTimePicker";
 import { getLocationSurcharge } from "@/lib/locationSurcharge";
 import { loginWithWixHostedAuth } from "@/lib/wix-auth";
+import type { CheckoutLineItem, UnifiedCheckoutDraft } from "@/types/checkout";
 
 export interface Dish {
   _id: string;
@@ -291,14 +292,55 @@ export default function CateringBuilder({
     }
   }, [member]);
 
-  // Unified Mount Effect: Step 4 redirect handling & Step 3 OAuth return restore
+  // Unified Mount Effect: Step 4 confirmation & Step 3 OAuth / Back-to-Edit restore
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const stepParam = params.get("step");
 
+    // 1. Step 4: Payment succeeded — show confirmation & load saved loyalty points
     if (stepParam === "4") {
+      const checkoutId = params.get("checkoutId");
       setStep(4);
-      setConfirmedCheckoutId(params.get("checkoutId"));
+      setConfirmedCheckoutId(checkoutId);
+      sessionStorage.removeItem(STORAGE_KEY);
+
+      // 1. Read full loyalty result (pointsEarned, newBalance, tier) saved by /checkout
+      const rawLoyalty = sessionStorage.getItem("catering_loyalty_award");
+      if (rawLoyalty) {
+        try {
+          const parsed = JSON.parse(rawLoyalty);
+          if (parsed && Number(parsed.pointsEarned) > 0) {
+            setLoyaltyAward({
+              awarded: true,
+              pointsEarned: Number(parsed.pointsEarned),
+              newBalance: Number(parsed.newBalance ?? 0),
+              tier: String(parsed.tier || "Bronze"),
+            });
+          }
+          sessionStorage.removeItem("catering_loyalty_award");
+          return;
+        } catch {
+          sessionStorage.removeItem("catering_loyalty_award");
+        }
+      }
+
+      // 2. Fallback if page was refreshed: fetch saved pointsEarned from CateringOrders
+      if (checkoutId) {
+        fetch(`/api/orders?checkoutId=${encodeURIComponent(checkoutId)}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            const order = data?.order || data?.items?.[0];
+            if (order && Number(order.pointsEarned) > 0) {
+              setLoyaltyAward({
+                awarded: true,
+                pointsEarned: Number(order.pointsEarned),
+                newBalance: Number(order.newBalance ?? order.pointsEarned),
+                tier: String(order.tier || "Member"),
+              });
+            }
+          })
+          .catch(() => {});
+      }
       return;
     }
 
@@ -932,7 +974,7 @@ export default function CateringBuilder({
     legacyAddOnsSubtotal +
     cmsAddOnsSubtotal;
 
-  const serviceCharge = Number(((preTaxSubtotal + deliveryFee) * 0.1).toFixed(2));
+  const serviceCharge = Number(((preTaxSubtotal) * 0.1).toFixed(2));
   const gstAmount = Number(
     ((preTaxSubtotal + serviceCharge + deliveryFee) * 0.09).toFixed(2)
   );
@@ -1152,13 +1194,12 @@ export default function CateringBuilder({
     setCheckoutError("");
 
     try {
-      // 1. Trigger Wix Member OAuth Login if user selected "Log In & Pay"
+      // 1. Keep OAuth Login check if user selected "Log In & Pay"
       if (!asGuest && !isLoggedIn && !wixClient.auth.loggedIn()) {
         const returnToStep3Url = new URL(window.location.href);
         returnToStep3Url.searchParams.set("step", "3");
         const relativeReturnPath = `${returnToStep3Url.pathname}${returnToStep3Url.search}`;
 
-        // Save Step 1–3 selections before leaving Next.js
         sessionStorage.setItem(
           STORAGE_KEY,
           JSON.stringify({
@@ -1198,132 +1239,7 @@ export default function CateringBuilder({
         return;
       }
 
-      // 2. Build browser-safe catalogItems array for Wix Cart V2
-      const lineItems: any[] = [
-        {
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: selectedTier._id,
-          },
-          quantity: pax,
-        },
-      ];
-
-      // 3. Add Table Presentation Styling as its own separate line item
-      const presentationProductId =
-        activePresentation?.productId ||
-        presentations.find((p) => p.productId)?.productId ||
-        process.env.NEXT_PUBLIC_WIX_TABLE_STYLING_PRODUCT_ID;
-
-      if (presentationPrice > 0) {
-        if (!presentationProductId) {
-          throw new Error(
-            "Missing Store productId for Table Presentation in CateringPresentations CMS."
-          );
-        }
-
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: presentationProductId,
-          },
-          quantity: Math.round(presentationPrice),
-        });
-      }
-
-      // 4. Add CMS Add-Ons + Delivery & Teardown Fee + Service Charge (10%) + GST (9%) as whole dollars ($1) + cents ($0.01)
-      const customDollarProductId =
-        process.env.NEXT_PUBLIC_WIX_CUSTOM_DOLLAR_PRODUCT_ID;
-      const customCentProductId =
-        process.env.NEXT_PUBLIC_WIX_CUSTOM_ADDON_PRODUCT_ID;
-
-      const totalCents = Math.round(
-        (cmsAddOnsSubtotal + serviceCharge + gstAmount + deliveryFee) * 100
-      );
-      const wholeDollars = Math.floor(totalCents / 100);
-      const remainingCents = totalCents % 100;
-
-      if (wholeDollars > 0) {
-        if (!customDollarProductId) {
-          throw new Error(
-            "Missing NEXT_PUBLIC_WIX_CUSTOM_DOLLAR_PRODUCT_ID for checkout."
-          );
-        }
-
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: customDollarProductId,
-          },
-          quantity: wholeDollars,
-        });
-      }
-
-      if (remainingCents > 0) {
-        if (!customCentProductId) {
-          throw new Error(
-            "Missing NEXT_PUBLIC_WIX_CUSTOM_ADDON_PRODUCT_ID for checkout."
-          );
-        }
-
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: customCentProductId,
-          },
-          quantity: remainingCents,
-        });
-      }
-
-      // 5. Add legacy Store Product Add-Ons if any
-      legacyActiveAddOns.forEach((addOn) => {
-        lineItems.push({
-          catalogReference: {
-            appId: WIX_STORES_APP_ID,
-            catalogItemId: addOn._id,
-          },
-          quantity: addOn.quantity,
-        });
-      });
-
-      // 6. Create isolated checkout directly (uses formattedContact1Name, billingStreetAddress, effectiveBillingPostal from top of handler)
-      const createdCart = await wixClient.cartV2.createCart({
-        catalogItems: lineItems,
-        cart: {
-          customerInfo: {
-            email: contactEmail.trim(),
-            firstName,
-            lastName,
-            phone: formattedContact1Phone,
-          },
-          deliveryInfo: {
-            address: {
-              addressLine1: fullStreetAddress,
-              postalCode: postalCode.trim(),
-              country: "SG",
-            },
-          },
-          paymentInfo: {
-            billingAddress: {
-              addressLine1: billingStreetAddress,
-              postalCode: effectiveBillingPostal,
-              country: "SG",
-            },
-          },
-        },
-      });
-
-      if (!createdCart?._id) {
-        throw new Error("Failed to create Cart V2.");
-      }
-
-      const exactCheckoutTotal = grandTotal.toFixed(2);
-
-      const returnUrl = new URL(window.location.href);
-      returnUrl.searchParams.set("step", "4");
-      returnUrl.searchParams.set("checkoutId", createdCart._id);
-      returnUrl.searchParams.set("total", exactCheckoutTotal);
-
+      // 2. Build formatted summary values (keep from your existing code)
       const structuredAddOns = [
         ...resolvedSelectedAddOns.map((item) => ({
           groupTitle: item.groupTitle,
@@ -1345,6 +1261,7 @@ export default function CateringBuilder({
           pricingType: "fixed",
           unitPrice: item.price,
           lineTotal: item.lineTotal,
+          pickedDetails: undefined,
         })),
       ];
 
@@ -1373,70 +1290,117 @@ export default function CateringBuilder({
             .filter(Boolean)
             .join(", ");
 
-      // Save ALL Step 1–3 selections (including billingAddress & paymentMethod) before leaving Next.js
-      sessionStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          selectedTierId: selectedTier._id,
+      // 3. Build standardized items for /checkout (replaces cartV2.createCart & createRedirectSession)
+      const checkoutItems: CheckoutLineItem[] = [
+        {
+          id: selectedTier._id,
+          title: packageTitle,
+          subtitle: `${pax} pax • ${eventDate} at ${eventTime}`,
+          quantity: pax,
+          unitPrice: baseUnitPrice,
+          lineTotal: packageSubtotal,
+        },
+        ...(activePresentation && presentationPrice > 0
+          ? [
+              {
+                id: activePresentation._id,
+                title: `Presentation: ${activePresentation.title}`,
+                quantity: 1,
+                unitPrice: presentationPrice,
+                lineTotal: presentationPrice,
+              },
+            ]
+          : []),
+        ...structuredAddOns.map((addon, idx) => ({
+          id: `addon-${idx}`,
+          title: addon.optionTitle,
+          subtitle: addon.pickedDetails,
+          quantity: addon.quantity,
+          unitPrice: addon.unitPrice,
+          lineTotal: addon.lineTotal,
+        })),
+      ];
+
+      const surchargesList = [
+        ...(locationSurcharge.amount > 0
+          ? [{ label: locationSurcharge.label, amount: locationSurcharge.amount }]
+          : []),
+        ...(yachtSurcharge > 0
+          ? [{ label: "Yacht Delivery Surcharge", amount: yachtSurcharge }]
+          : []),
+        ...(stairsSurcharge > 0
+          ? [
+              {
+                label: `Stairs Surcharge (${effectiveStairFlights} flights)`,
+                amount: stairsSurcharge,
+              },
+            ]
+          : []),
+      ];
+
+      const draftReferenceId = `CAT-${Date.now()}`;
+      const cateringPath = window.location.pathname; // e.g. "/catering/corporate-buffet"
+
+      const unifiedDraft: UnifiedCheckoutDraft = {
+        flowType: "catering",
+        referenceId: draftReferenceId,
+        returnPath: cateringPath,
+        memberId: member?._id || "",
+        customerName: formattedContact1Name,
+        customerEmail: contactEmail.trim(),
+        customerPhone: formattedContact1Phone,
+        deliveryAddress,
+        billingAddress,
+        billingContactName: resolvedBillingContactName,
+        billingContactEmail: resolvedBillingContactEmail,
+        billingContactPhone: resolvedBillingContactPhone,
+        preferredPaymentMethod: paymentMethod,
+        items: checkoutItems,
+        subtotal: preTaxSubtotal,
+        surcharges: surchargesList,
+        deliveryFee: baseDeliveryFee,
+        serviceCharge,
+        gstAmount,
+        discountAmount: 0,
+        grandTotal,
+        rawOrderPayload: {
+          checkoutId: draftReferenceId,
+          orderType: "Catering",
           memberId: member?._id || "",
+          customerEmail: contactEmail.trim(),
+          customerName: formattedContact1Name,
+          customerPhone: formattedContact1Phone,
           packageTitle,
           pax,
-          selectedPresentationId,
-          presentationTitle: activePresentation?.title || "",
-          selectedAddOns,
-          addOnsSummary: structuredAddOns,
-          menuSelections: resolvedMenuSelections,
           eventDate,
           eventTime,
-          contactName: formattedContact1Name,
-          contactEmail,
-          contactPhone: formattedContact1Phone,
-          postalCode,
-          addressLine1,
-          buildingName,
-          unitNumber,
           deliveryAddress,
-          billingSameAsDelivery,
-          billingPostalCode,
-          billingAddressLine1,
-          billingBuildingName,
-          billingUnitNumber,
           billingAddress,
-          contact2Name: formattedContact2Name,
-          contact2Phone: formattedContact2Phone,
-          deliveryNotes,
-          paymentMethod, // "card" | "paynow"
-          subtotal: preTaxSubtotal,
-          serviceCharge,
-          deliveryFee,
-          gstAmount,
-          grandTotal,
           billingContactName: resolvedBillingContactName,
           billingContactEmail: resolvedBillingContactEmail,
           billingContactPhone: resolvedBillingContactPhone,
-        })
+          menuSelections: resolvedMenuSelections,
+          surchargesSummary: surchargesList,
+          presentationTitle: activePresentation?.title || "",
+          addOnsSummary: structuredAddOns,
+          subtotal: preTaxSubtotal,
+          deliveryFee,
+          serviceCharge,
+          gstAmount,
+          grandTotal,
+          contact2Name: formattedContact2Name,
+          contact2Phone: formattedContact2Phone,
+          deliveryNotes,
+        },
+      };
+
+      sessionStorage.setItem(
+        "unified_checkout_draft",
+        JSON.stringify(unifiedDraft)
       );
 
-      // Success URL -> Step 4
-      const successUrl = new URL(
-        window.location.origin + window.location.pathname
-      );
-      successUrl.searchParams.set("step", "4");
-      successUrl.searchParams.set("checkoutId", createdCart._id);
-      successUrl.searchParams.set("total", String(exactCheckoutTotal));
-
-      const { redirectSession } =
-        await wixClient.redirects.createRedirectSession({
-          ecomCheckout: { checkoutId: createdCart._id },
-          callbacks: {
-            thankYouPageUrl: successUrl.toString(),
-            postFlowUrl: returnUrl.toString(),
-          },
-        });
-
-      if (redirectSession?.fullUrl) {
-        window.location.href = redirectSession.fullUrl;
-      }
+      // Navigate directly to your custom Next.js checkout page
+      window.location.href = `/checkout?type=catering&ref=${draftReferenceId}`;
     } catch (err: any) {
       console.error("Checkout error:", err);
       setCheckoutError(
@@ -2301,15 +2265,15 @@ export default function CateringBuilder({
                         setBillingSameAsDelivery(checked);
                         if (!checked) {
                           // Pre-populate editable billing contact & address when unchecked
-                          setBillingContactTitle(contact1Title);
-                          setBillingContactName(contactName);
-                          setBillingContactEmail(contactEmail);
-                          setBillingContactCountryCode(contact1CountryCode);
-                          setBillingContactPhone(contactPhone);
-                          setBillingPostalCode(postalCode);
-                          setBillingAddressLine1(addressLine1);
-                          setBillingBuildingName(buildingName);
-                          setBillingUnitNumber(unitNumber);
+                          setBillingContactTitle("");
+                          setBillingContactName("");
+                          setBillingContactEmail("");
+                          setBillingContactCountryCode("");
+                          setBillingContactPhone("");
+                          setBillingPostalCode("");
+                          setBillingAddressLine1("");
+                          setBillingBuildingName("");
+                          setBillingUnitNumber("");
                         }
                       }}
                       className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
@@ -3041,7 +3005,7 @@ export default function CateringBuilder({
                 <div className="flex justify-between">
                   <dt className="text-gray-500">Delivery and Teardown</dt>
                   <dd className="font-medium">
-                    ${deliveryFee.toFixed(2)}
+                    ${baseDeliveryFee.toFixed(2)}
                   </dd>
                 </div>
                 <div className="flex justify-between">

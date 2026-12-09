@@ -145,6 +145,12 @@ export interface CateringCmsOrderData {
   contact2Name?: string;
   contact2Phone?: string;
   deliveryNotes?: string;
+  surchargesSummary?: Array<{
+    label?: string;
+    name?: string;
+    amount?: number;
+    price?: number;
+  }>;
 }
 
 const styles = StyleSheet.create({
@@ -623,6 +629,13 @@ export function CateringDocumentPdf({
   const packageUnitPrice =
     data.pax > 0 ? packageAndPresentationTotal / data.pax : 0;
 
+  const totalSurcharges = Array.isArray(data.surchargesSummary)
+    ? data.surchargesSummary.reduce(
+        (sum, surcharge) => sum + Number(surcharge?.amount ?? 0),
+        0
+      )
+    : 0;
+
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -783,17 +796,23 @@ export function CateringDocumentPdf({
         })}
 
         {/* Bottom Split: Corner Box (Left) + Totals (Right) */}
+        
         <View style={styles.bottomSplitRow}>
           <DocumentCornerBox docType={docType} data={data} paynowDataUrl={paynowDataUrl}/>
-
           <View style={styles.totalsContainer}>
             <View style={styles.totalRow}>
               <Text>Subtotal</Text>
               <Text>{formatAmount(data.subtotal)}</Text>
             </View>
+            {totalSurcharges > 0 && (
+              <View style={styles.totalRow}>
+                <Text>Surcharges</Text>
+                <Text>{formatAmount(totalSurcharges)}</Text>
+              </View>
+            )}
             <View style={styles.totalRow}>
               <Text>Delivery & Teardown Fee</Text>
-              <Text>{formatAmount(data.deliveryFee)}</Text>
+              <Text>{formatAmount(data.deliveryFee - totalSurcharges)}</Text>
             </View>
             <View style={styles.totalRow}>
               <Text>Service Charge (10%)</Text>

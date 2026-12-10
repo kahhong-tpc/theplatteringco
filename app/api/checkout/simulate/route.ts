@@ -26,26 +26,89 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (promoCode && orderPayload?.customerEmail) {
-        await fetch("https://www.wixapis.com/wix-data/v2/items", {
-            method: "POST",
-            headers: {
+    const cleanPromoCode = String(promoCode || "").trim().toUpperCase();
+    const cleanEmail = String(orderPayload?.customerEmail || "")
+      .trim()
+      .toLowerCase();
+
+    if (cleanPromoCode && cleanEmail) {
+      // 1a. Record per-customer redemption
+      const redRes = await fetch("https://www.wixapis.com/wix-data/v2/items", {
+        method: "POST",
+        headers: {
+          Authorization: process.env.WIX_API_KEY || "",
+          "wix-site-id": process.env.WIX_SITE_ID || "",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          dataCollectionId: "PromoRedemptions",
+          dataItem: {
+            data: {
+              code: cleanPromoCode,
+              customerEmail: cleanEmail,
+              orderId: referenceId,
+              redeemedAt: new Date().toISOString(),
+            },
+          },
+        }),
+      });
+
+      if (!redRes.ok) {
+        console.error(
+          "PromoRedemptions insert failed:",
+          redRes.status,
+          await redRes.text()
+        );
+      }
+
+      // 1b. Increment global usedCount on PromoCodes
+      const promoQueryRes = await fetch(
+        "https://www.wixapis.com/wix-data/v2/items/query",
+        {
+          method: "POST",
+          headers: {
             Authorization: process.env.WIX_API_KEY || "",
             "wix-site-id": process.env.WIX_SITE_ID || "",
             "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            dataCollectionId: "PromoCodes",
+            query: {
+              filter: { code: { $eq: cleanPromoCode } },
+              paging: { limit: 1 },
             },
-            body: JSON.stringify({
-            dataCollectionId: "PromoRedemptions",
-            dataItem: {
-                data: {
-                    code: promoCode.trim().toUpperCase(),
-                    customerEmail: orderPayload.customerEmail.trim().toLowerCase(),
-                    orderId: referenceId,
-                    redeemedAt: { $date: new Date().toISOString() },
+          }),
+        }
+      );
+
+      if (promoQueryRes.ok) {
+        const promoQueryData = await promoQueryRes.json();
+        const promoItem = promoQueryData?.dataItems?.[0];
+        if (promoItem?.id && promoItem?.data) {
+          const nextUsedCount = Number(promoItem.data.usedCount || 0) + 1;
+          await fetch(
+            `https://www.wixapis.com/wix-data/v2/items/${promoItem.id}`,
+            {
+              method: "PUT",
+              headers: {
+                Authorization: process.env.WIX_API_KEY || "",
+                "wix-site-id": process.env.WIX_SITE_ID || "",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                dataCollectionId: "PromoCodes",
+                dataItem: {
+                  id: promoItem.id,
+                  data: {
+                    ...promoItem.data,
+                    usedCount: nextUsedCount,
+                  },
                 },
-            },
-            }),
-        });
+              }),
+            }
+          );
+        }
+      }
     }
 
     const numericAmount = Number(amount) || 0;
@@ -53,7 +116,7 @@ export async function POST(req: NextRequest) {
       flowType === "delivery" ? "Delivery" : "Catering";
     const checkoutId = String(orderPayload.checkoutId || referenceId).trim();
 
-    // 1. Award loyalty points if a logged-in member placed the order
+    // 2. Award loyalty points if a logged-in member placed the order
     let loyaltyResult: any = null;
     let earnedPoints = 0;
 
@@ -75,17 +138,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Call your existing /api/orders route so PDFs (Quotation, Invoice, Receipt) are generated & saved
+    // 3. Save order & generate PDFs via /api/orders
     const origin = new URL(req.url).origin;
     const orderRes = await fetch(`${origin}/api/orders`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...orderPayload,
-        title: checkoutId, // Order ID stored in Wix CMS `title` field (no separate `orderId`)
+        title: checkoutId,
         checkoutId,
         orderType,
-        promoCode: String(promoCode || orderPayload.promoCode || "").trim(),
+        promoCode: cleanPromoCode,
         discountAmount: Number(discountAmount || orderPayload.discountAmount || 0),
         surchargesSummary: Array.isArray(orderPayload.surchargesSummary)
           ? orderPayload.surchargesSummary

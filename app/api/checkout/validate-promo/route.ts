@@ -1,4 +1,4 @@
-//app/api/checkout/validate-promo/route.ts
+// app/api/checkout/validate-promo/route.ts
 import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
@@ -87,7 +87,10 @@ export async function POST(req: Request) {
 
     // 3. Check one-per-customer limit
     if (promo.onePerCustomer === true) {
-      const email = typeof customerEmail === "string" ? customerEmail.trim().toLowerCase() : "";
+      const email =
+        typeof customerEmail === "string"
+          ? customerEmail.trim().toLowerCase()
+          : "";
       if (!email) {
         return NextResponse.json(
           { error: "Customer email is required to validate this promo code." },
@@ -95,37 +98,56 @@ export async function POST(req: Request) {
         );
       }
 
-      const redemptionRes = await fetch("https://www.wixapis.com/wix-data/v2/items/query", {
-        method: "POST",
-        headers: {
-          Authorization: process.env.WIX_API_KEY || "",
-          "wix-site-id": process.env.WIX_SITE_ID || "",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          dataCollectionId: "PromoRedemptions",
-          query: {
-            filter: {
-              code: { $eq: cleanCode },
-              customerEmail: { $eq: email },
-            },
-            paging: { limit: 1 },
+      const redemptionRes = await fetch(
+        "https://www.wixapis.com/wix-data/v2/items/query",
+        {
+          method: "POST",
+          headers: {
+            Authorization: process.env.WIX_API_KEY || "",
+            "wix-site-id": process.env.WIX_SITE_ID || "",
+            "Content-Type": "application/json",
           },
-        }),
-      });
+          body: JSON.stringify({
+            dataCollectionId: "PromoRedemptions",
+            query: {
+              filter: {
+                code: { $eq: cleanCode },
+                customerEmail: { $eq: email },
+              },
+              paging: { limit: 1 },
+            },
+          }),
+        }
+      );
 
-      const redemptionData = redemptionRes.ok ? await redemptionRes.json() : null;
+      if (!redemptionRes.ok) {
+        console.error(
+          "PromoRedemptions query failed:",
+          redemptionRes.status,
+          await redemptionRes.text()
+        );
+        return NextResponse.json(
+          { error: "Unable to verify previous promo code usage." },
+          { status: 502 }
+        );
+      }
+
+      const redemptionData = await redemptionRes.json();
       if (redemptionData?.dataItems?.length > 0) {
         return NextResponse.json(
-          { error: "You have already used this promo code." },
+          { error: "This promo code has already been redeemed." },
           { status: 400 }
         );
       }
     }
 
     // 4. Check category (delivery vs catering)
-    const allowedFlow = (promo.flowCategory || "all").trim().toLowerCase();
-    if (allowedFlow !== "all" && flowType && allowedFlow !== flowType.toLowerCase()) {
+    const allowedFlow = String(promo.flowCategory || "all").trim().toLowerCase();
+    if (
+      allowedFlow !== "all" &&
+      flowType &&
+      allowedFlow !== flowType.trim().toLowerCase()
+    ) {
       return NextResponse.json(
         { error: `This code is only valid for ${allowedFlow} orders.` },
         { status: 400 }
@@ -144,17 +166,27 @@ export async function POST(req: Request) {
 
     // 6. Calculate fixed amount or percentage discount
     let discountAmount = 0;
+    const discountType = String(promo.discountType || "").trim().toLowerCase();
     const discountValue = Number(promo.discountValue || 0);
 
-    if (promo.discountType === "fixed") {
+    if (discountType === "fixed") {
       discountAmount = Math.min(discountValue, orderSubtotal);
-    } else if (promo.discountType === "percentage") {
+    } else if (discountType === "percentage") {
       const rawDiscount = (orderSubtotal * discountValue) / 100;
       const maxCap = Number(promo.maxCap || 0);
       discountAmount = maxCap > 0 ? Math.min(rawDiscount, maxCap) : rawDiscount;
     } else {
+      console.error("[validate-promo] Unsupported discountType on promo:", promo);
       return NextResponse.json(
         { error: "Unsupported promo discount type." },
+        { status: 400 }
+      );
+    }
+
+    if (discountAmount <= 0) {
+      console.error("[validate-promo] Calculated $0 discount on promo:", promo);
+      return NextResponse.json(
+        { error: "This promo code has no valid discount value configured." },
         { status: 400 }
       );
     }
@@ -162,7 +194,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       promoId: record.id,
       code: cleanCode,
-      discountType: promo.discountType,
+      discountType,
       discountAmount: Number(discountAmount.toFixed(2)),
     });
   } catch (err) {

@@ -189,7 +189,7 @@ export default function CheckoutClient() {
     }
   }, []);
 
-  // Finalize Step 4: Clear Cart & Award Loyalty
+  // Finalize Step 4: Clear Cart & Display Loyalty Award
   const step4ProcessedRef = useRef<string | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -200,112 +200,39 @@ export default function CheckoutClient() {
     const urlTotal = Number(params.get("total") || 0);
 
     if (currentStep !== "4" || !checkoutId) return;
-
-    let draft: any = {};
-    try {
-      const raw = sessionStorage.getItem(DELIVERY_DRAFT_KEY);
-      if (raw) draft = JSON.parse(raw);
-    } catch {}
-
-    const resolvedMemberId = String(member?._id || draft.memberId || "").trim();
-    if (isLoggedIn && !resolvedMemberId) return;
-
     if (step4ProcessedRef.current === checkoutId) return;
     step4ProcessedRef.current = checkoutId;
 
     clearCart();
 
-    const finalName =
-      draft.contactName ||
-      contactName ||
-      `${member?.firstName || ""} ${member?.lastName || ""}`.trim();
-    const finalEmail =
-      draft.contactEmail || contactEmail || member?.email || "";
+    let draft: any = {};
+    try {
+      const raw = sessionStorage.getItem(DELIVERY_DRAFT_KEY);
+      if (raw) draft = JSON.parse(raw);
+    } catch { }
+
     const finalTotal = Number(draft.grandTotal || urlTotal || 0);
 
-    async function finalizeStep4() {
-      let earnedPoints = 0;
-
-      if ((isLoggedIn || Boolean(resolvedMemberId)) && finalTotal > 0) {
-        try {
-          const loyaltyRes = await fetch("/api/loyalty/award", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              checkoutId,
-              orderType: "Delivery",
-              memberId: resolvedMemberId,
-              fallbackTotal: finalTotal,
-              name: finalName,
-              email: finalEmail,
-            }),
-          });
-          const loyaltyData = await loyaltyRes.json();
-
-          if (loyaltyRes.ok && loyaltyData) {
-            earnedPoints = Number(
-              loyaltyData.pointsEarned ??
-                loyaltyData.points ??
-                Math.floor(finalTotal)
-            );
-            setLoyaltyAward({
-              ...loyaltyData,
-              awarded: true,
-              pointsEarned: earnedPoints,
-            });
-          }
-        } catch (err) {
-          console.error("Loyalty award error:", err);
-        }
+    try {
+      const rawLoyalty = sessionStorage.getItem("delivery_loyalty_award");
+      if (rawLoyalty) {
+        const loyaltyData = JSON.parse(rawLoyalty);
+        const earnedPoints = Number(
+          loyaltyData.pointsEarned ??
+          loyaltyData.points ??
+          Math.floor(finalTotal)
+        );
+        setLoyaltyAward({
+          ...loyaltyData,
+          awarded: true,
+          pointsEarned: earnedPoints,
+        });
+        sessionStorage.removeItem("delivery_loyalty_award");
       }
+    } catch { }
 
-      // Persist Delivery Order to Wix CMS + generate & upload Quotation, Invoice & Receipt PDFs
-      if (finalEmail) {
-        try {
-          await fetch("/api/orders", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              orderType: "DELIVERY",
-              checkoutId,
-              orderId: checkoutId,
-              memberId: resolvedMemberId,
-              customerName: draft.formattedContact1Name || finalName,
-              customerEmail: finalEmail,
-              customerPhone: draft.formattedContact1Phone || contactPhone,
-              contact2Name: draft.formattedContact2Name || "",
-              contact2Phone: draft.formattedContact2Phone || "",
-              deliveryNotes: draft.deliveryNotes || "",
-              deliveryAddress: draft.fullDeliveryAddress || "",
-              billingAddress: draft.fullBillingAddress || "",
-              deliveryDate: draft.deliveryDate || "",
-              timeSlot: draft.timeSlot || "",
-              items: Array.isArray(draft.items) ? draft.items : [],
-              subtotal: Number(draft.subtotal || 0),
-              promoCode: draft.promoCode || "",
-              discountAmount: Number(draft.discountAmount || 0),
-              surchargesSummary: Array.isArray(draft.surcharges)
-                ? draft.surcharges
-                : [],
-              deliveryFee: Number(draft.deliveryFee || 0),
-              serviceCharge: Number(draft.serviceCharge || 0),
-              gstAmount: Number(draft.gstAmount || 0),
-              grandTotal: finalTotal,
-              pointsEarned: earnedPoints,
-              paymentMethod:
-                draft.paymentMethod === "paynow" ? "PayNow" : "Credit Card",
-            }),
-          });
-        } catch (err) {
-          console.error("Delivery order recording error:", err);
-        }
-      }
-
-      sessionStorage.removeItem(DELIVERY_DRAFT_KEY);
-    }
-
-    finalizeStep4();
-  }, [isLoggedIn, member]);
+    sessionStorage.removeItem(DELIVERY_DRAFT_KEY);
+  }, []);
 
   // Singapore 6-Digit Postal Code Lookup
   useEffect(() => {
@@ -430,9 +357,8 @@ export default function CheckoutClient() {
   const isFormValid = missingFields.length === 0;
   const blockedLabel =
     missingFields.length > 0
-      ? `Complete ${missingFields.slice(0, 2).join(", ")}${
-          missingFields.length > 2 ? ` (+${missingFields.length - 2} more)` : ""
-        }`
+      ? `Complete ${missingFields.slice(0, 2).join(", ")}${missingFields.length > 2 ? ` (+${missingFields.length - 2} more)` : ""
+      }`
       : "";
 
   const saveDraftToSession = () => {
@@ -462,15 +388,15 @@ export default function CheckoutClient() {
     const fullBillingAddress = billingSameAsDelivery
       ? fullDeliveryAddress
       : [
-          billingAddressLine1.trim(),
-          billingBuildingName.trim(),
-          billingUnitNumber.trim(),
-          billingPostalCode.trim()
-            ? `Singapore ${billingPostalCode.trim()}`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(", ");
+        billingAddressLine1.trim(),
+        billingBuildingName.trim(),
+        billingUnitNumber.trim(),
+        billingPostalCode.trim()
+          ? `Singapore ${billingPostalCode.trim()}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
 
     const mappedItems = items.map((item) => {
       const variantTitle =
@@ -498,11 +424,11 @@ export default function CheckoutClient() {
     const surcharges =
       locationSurcharge.amount > 0
         ? [
-            {
-              label: locationSurcharge.label,
-              amount: locationSurcharge.amount,
-            },
-          ]
+          {
+            label: locationSurcharge.label,
+            amount: locationSurcharge.amount,
+          },
+        ]
         : [];
 
     const deliveryDraft = {
@@ -1117,11 +1043,10 @@ export default function CheckoutClient() {
             <button
               type="button"
               onClick={() => setPaymentMethod("card")}
-              className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${
-                paymentMethod === "card"
+              className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${paymentMethod === "card"
                   ? "border-black bg-gray-50 ring-1 ring-black"
                   : "border-gray-200 hover:border-gray-400"
-              }`}
+                }`}
             >
               <span className="text-sm font-bold text-gray-900">Card</span>
               <span className="mt-1 text-xs text-gray-500">
@@ -1132,11 +1057,10 @@ export default function CheckoutClient() {
             <button
               type="button"
               onClick={() => setPaymentMethod("paynow")}
-              className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${
-                paymentMethod === "paynow"
+              className={`flex cursor-pointer flex-col rounded-xl border p-4 text-left transition ${paymentMethod === "paynow"
                   ? "border-black bg-gray-50 ring-1 ring-black"
                   : "border-gray-200 hover:border-gray-400"
-              }`}
+                }`}
             >
               <span className="text-sm font-bold text-gray-900">PayNow</span>
               <span className="mt-1 text-xs text-gray-500">
@@ -1172,8 +1096,8 @@ export default function CheckoutClient() {
                 {loading
                   ? "Preparing Payment..."
                   : !isFormValid
-                  ? blockedLabel
-                  : "Proceed to Payment →"}
+                    ? blockedLabel
+                    : "Proceed to Payment →"}
               </button>
             ) : (
               <div className="flex flex-col gap-3 sm:flex-row">
@@ -1194,8 +1118,8 @@ export default function CheckoutClient() {
                   {loading
                     ? "Creating Checkout..."
                     : !isFormValid
-                    ? blockedLabel
-                    : "Pay as Guest →"}
+                      ? blockedLabel
+                      : "Pay as Guest →"}
                 </button>
               </div>
             )}
@@ -1226,8 +1150,8 @@ export default function CheckoutClient() {
                 {loading
                   ? "Preparing Payment..."
                   : !isFormValid
-                  ? blockedLabel
-                  : "Proceed to Payment →"}
+                    ? blockedLabel
+                    : "Proceed to Payment →"}
               </button>
             ) : (
               <div className="flex flex-col gap-2">
@@ -1248,8 +1172,8 @@ export default function CheckoutClient() {
                   {loading
                     ? "Creating Checkout..."
                     : !isFormValid
-                    ? blockedLabel
-                    : "Pay as Guest →"}
+                      ? blockedLabel
+                      : "Pay as Guest →"}
                 </button>
               </div>
             )

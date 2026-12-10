@@ -7,9 +7,9 @@ export interface SelectedAddOn {
   optionId: string;
   quantity: number;
   pickedItems?: Record<string, string[]>; // e.g., { cocktails: ["Classic Mojito", ...], mocktails: [...] }
-  barPax?: number;       // Free flow bar guest count (min 20)
-  barHours?: number;     // Free flow bar duration in hours (min 2)
-  barStartTime?: string; // HH:mm within [eventTime - 3h, eventTime]
+  barPax?: number;       // Free flow bar guest count (min 20; undefined while input is cleared)
+  barHours?: number;     // Free flow bar duration in hours (min 2; undefined while input is cleared)
+  barStartTime?: string; // HH:mm within [eventTime - 2h, eventTime]
 }
 
 interface Step2AddOnsProps {
@@ -377,14 +377,26 @@ export default function Step2AddOns({
                                       (s) => s.optionId === option._id
                                     );
                                     const isSelected = Boolean(selectedEntry);
-                                    const barPax =
-                                      selectedEntry?.barPax ?? Math.max(20, pax);
+                                    const rawBarPax = selectedEntry?.barPax;
+                                    const barPaxForCalc = Math.max(20, rawBarPax ?? 20);
                                     const barPaxInterval = Math.max(
                                       1,
                                       option.paxInterval ?? paxInterval
                                     );
-                                    const barHours =
-                                      selectedEntry?.barHours ?? 2;
+                                    const rawBarHours = selectedEntry?.barHours;
+                                    const barHoursForCalc = Math.max(2, rawBarHours ?? 2);
+
+                                    const isBarPaxBelowMin =
+                                      rawBarPax === undefined || rawBarPax < 20;
+                                    const isBarPaxInvalidStep =
+                                      !isBarPaxBelowMin &&
+                                      barPaxInterval > 1 &&
+                                      (rawBarPax - 20) % barPaxInterval !== 0;
+                                    const hasBarPaxError = isBarPaxBelowMin || isBarPaxInvalidStep;
+
+                                    const isBarHoursBelowMin =
+                                      rawBarHours === undefined || rawBarHours < 2;
+
                                     const barStartTime =
                                       selectedEntry?.barStartTime &&
                                       allowedStartTimes.includes(
@@ -395,7 +407,7 @@ export default function Step2AddOns({
                                             allowedStartTimes.length - 1
                                           ];
                                     const optionTotal =
-                                      option.price * barPax * barHours;
+                                      option.price * barPaxForCalc * barHoursForCalc;
 
                                     return (
                                       <React.Fragment key={option._id}>
@@ -463,172 +475,137 @@ export default function Step2AddOns({
                                                       Schedule &amp; Headcount
                                                     </p>
                                                     <span className="text-xs font-semibold text-emerald-700">
-                                                      Subtotal: $
-                                                      {optionTotal.toFixed(2)} (
-                                                      {barPax} pax × {barHours}{" "}
-                                                      hrs)
+                                                      Subtotal: ${optionTotal.toFixed(2)} ({barPaxForCalc} pax × {barHoursForCalc} hrs)
                                                     </span>
                                                   </div>
 
                                                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                                                    {/* 1. Guests (min 20) */}
+                                                    {/* 1. Guests (min 20 — free typing with inline validation message) */}
                                                     <div>
                                                       <label className="block text-xs font-medium text-neutral-700">
                                                         Bar Guests (min 20 pax)
                                                       </label>
-                                                      <div className="mt-1 inline-flex items-center overflow-hidden rounded-lg border border-neutral-300 bg-white">
+                                                      <div
+                                                        className={`mt-1 inline-flex items-center overflow-hidden rounded-lg border bg-white ${
+                                                          hasBarPaxError
+                                                            ? "border-red-500 ring-1 ring-red-500"
+                                                            : "border-neutral-300"
+                                                        }`}
+                                                      >
                                                         <button
                                                           type="button"
-                                                          disabled={
-                                                            barPax <= 20
-                                                          }
+                                                          disabled={(rawBarPax ?? 20) <= 20}
                                                           onClick={() =>
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barPax:
-                                                                  Math.max(
-                                                                    20,
-                                                                    barPax -
-                                                                      barPaxInterval
-                                                                  ),
-                                                              }
-                                                            )
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barPax: Math.max(
+                                                                20,
+                                                                (rawBarPax ?? 20) - barPaxInterval
+                                                              ),
+                                                            })
                                                           }
                                                           className="h-9 w-9 cursor-pointer font-bold text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
                                                         >
                                                           −
                                                         </button>
                                                         <input
-                                                          type="number"
-                                                          min={20}
-                                                          step={barPaxInterval}
-                                                          value={barPax}
+                                                          type="text"
+                                                          inputMode="numeric"
+                                                          pattern="[0-9]*"
+                                                          value={rawBarPax ?? ""}
                                                           onChange={(e) => {
-                                                            const val = Number(
-                                                              e.target.value
-                                                            );
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barPax:
-                                                                  Number.isFinite(
-                                                                    val
-                                                                  )
-                                                                    ? Math.max(
-                                                                        20,
-                                                                        Math.floor(
-                                                                          val
-                                                                        )
-                                                                      )
-                                                                    : 20,
-                                                              }
-                                                            );
+                                                            const digitsOnly = e.target.value.replace(/\D/g, "");
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barPax:
+                                                                digitsOnly === "" ? undefined : Number(digitsOnly),
+                                                            });
                                                           }}
-                                                          onBlur={() =>
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barPax:
-                                                                  normalizeBarPax(
-                                                                    barPax,
-                                                                    barPaxInterval
-                                                                  ),
-                                                              }
-                                                            )
-                                                          }
                                                           className="h-9 w-16 border-x border-neutral-300 text-center text-sm font-semibold text-neutral-900 focus:outline-none"
                                                         />
                                                         <button
                                                           type="button"
                                                           onClick={() =>
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barPax:
-                                                                  barPax +
-                                                                  barPaxInterval,
-                                                              }
-                                                            )
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barPax:
+                                                                (rawBarPax ?? 20) < 20
+                                                                  ? 20
+                                                                  : (rawBarPax ?? 20) + barPaxInterval,
+                                                            })
                                                           }
                                                           className="h-9 w-9 cursor-pointer font-bold text-neutral-700 hover:bg-neutral-100"
                                                         >
                                                           +
                                                         </button>
                                                       </div>
+                                                      {isBarPaxBelowMin && (
+                                                        <p className="mt-1 text-xs text-red-600">
+                                                          Minimum 20 guests required.
+                                                        </p>
+                                                      )}
+                                                      {isBarPaxInvalidStep && (
+                                                        <p className="mt-1 text-xs text-red-600">
+                                                          Please enter in increments of {barPaxInterval} pax (e.g.{" "}
+                                                          {20 + Math.floor(((rawBarPax ?? 20) - 20) / barPaxInterval) * barPaxInterval} or{" "}
+                                                          {20 + Math.ceil(((rawBarPax ?? 20) - 20) / barPaxInterval) * barPaxInterval}).
+                                                        </p>
+                                                      )}
                                                     </div>
 
-                                                    {/* 2. Duration in Hours (min 2) */}
+                                                    {/* 2. Duration in Hours (min 2 — free typing with inline validation message) */}
                                                     <div>
                                                       <label className="block text-xs font-medium text-neutral-700">
                                                         Duration (min 2 hours)
                                                       </label>
-                                                      <div className="mt-1 inline-flex items-center overflow-hidden rounded-lg border border-neutral-300 bg-white">
+                                                      <div
+                                                        className={`mt-1 inline-flex items-center overflow-hidden rounded-lg border bg-white ${
+                                                          isBarHoursBelowMin
+                                                            ? "border-red-500 ring-1 ring-red-500"
+                                                            : "border-neutral-300"
+                                                        }`}
+                                                      >
                                                         <button
                                                           type="button"
-                                                          disabled={
-                                                            barHours <= 2
-                                                          }
+                                                          disabled={(rawBarHours ?? 2) <= 2}
                                                           onClick={() =>
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barHours:
-                                                                  Math.max(
-                                                                    2,
-                                                                    barHours - 1
-                                                                  ),
-                                                              }
-                                                            )
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barHours: Math.max(2, (rawBarHours ?? 2) - 1),
+                                                            })
                                                           }
                                                           className="h-9 w-9 cursor-pointer font-bold text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
                                                         >
                                                           −
                                                         </button>
                                                         <input
-                                                          type="number"
-                                                          min={2}
-                                                          max={12}
-                                                          value={barHours}
+                                                          type="text"
+                                                          inputMode="numeric"
+                                                          pattern="[0-9]*"
+                                                          value={rawBarHours ?? ""}
                                                           onChange={(e) => {
-                                                            const val = Number(
-                                                              e.target.value
-                                                            );
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barHours:
-                                                                  Number.isFinite(
-                                                                    val
-                                                                  )
-                                                                    ? Math.max(
-                                                                        2,
-                                                                        Math.floor(
-                                                                          val
-                                                                        )
-                                                                      )
-                                                                    : 2,
-                                                              }
-                                                            );
+                                                            const digitsOnly = e.target.value.replace(/\D/g, "");
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barHours:
+                                                                digitsOnly === "" ? undefined : Number(digitsOnly),
+                                                            });
                                                           }}
                                                           className="h-9 w-16 border-x border-neutral-300 text-center text-sm font-semibold text-neutral-900 focus:outline-none"
                                                         />
                                                         <button
                                                           type="button"
                                                           onClick={() =>
-                                                            updateFreeFlowConfig(
-                                                              option._id,
-                                                              {
-                                                                barHours:
-                                                                  barHours + 1,
-                                                              }
-                                                            )
+                                                            updateFreeFlowConfig(option._id, {
+                                                              barHours:
+                                                                (rawBarHours ?? 2) < 2 ? 2 : (rawBarHours ?? 2) + 1,
+                                                            })
                                                           }
                                                           className="h-9 w-9 cursor-pointer font-bold text-neutral-700 hover:bg-neutral-100"
                                                         >
                                                           +
                                                         </button>
                                                       </div>
+                                                      {isBarHoursBelowMin && (
+                                                        <p className="mt-1 text-xs text-red-600">
+                                                          Minimum 2 hours required.
+                                                        </p>
+                                                      )}
                                                     </div>
 
                                                     {/* 3. Bar Start Time (eventTime - 3h to eventTime) */}

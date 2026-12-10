@@ -93,8 +93,22 @@ function CheckoutContent() {
         );
     }
 
-    const discountAmount = appliedPromo?.discountAmount || 0;
-    const finalGrandTotal = Math.max(0, Number((draft.grandTotal - discountAmount).toFixed(2)));
+    // 1. Live pricing recalculation in app/checkout/page.tsx
+    const subtotal = Number(draft?.subtotal || 0);
+    const discountAmount = appliedPromo ? Number(appliedPromo.discountAmount || 0) : 0;
+    const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+
+    const surchargesTotal = Array.isArray(draft?.surcharges)
+        ? draft.surcharges.reduce((sum, s) => sum + Number(s.amount || 0), 0)
+        : 0;
+    const baseDeliveryFee = Number(draft?.deliveryFee || 0);
+    const serviceCharge = Number(draft?.serviceCharge || 0);
+
+    const taxableBase = Number(
+        (discountedSubtotal + surchargesTotal + baseDeliveryFee + serviceCharge).toFixed(2)
+    );
+    const recalculatedGst = Number((taxableBase * 0.09).toFixed(2));
+    const finalGrandTotal = Number((taxableBase + recalculatedGst).toFixed(2));
 
     async function handleApplyPromo() {
         if (!promoInput.trim() || !draft) return;
@@ -141,9 +155,10 @@ function CheckoutContent() {
 
         try {
             const updatedOrderPayload = {
-                ...draft.rawOrderPayload,
+                ...(draft.rawOrderPayload || {}),
                 promoCode: appliedPromo?.code || "",
                 discountAmount,
+                gstAmount: recalculatedGst,
                 grandTotal: finalGrandTotal,
                 paymentMethod: paymentMethod === "paynow" ? "PayNow" : "Credit Card",
             };
@@ -406,6 +421,12 @@ function CheckoutContent() {
                                 <dt>Subtotal</dt>
                                 <dd>${draft.subtotal.toFixed(2)}</dd>
                             </div>
+                            {discountAmount > 0 && appliedPromo && (
+                                <div className="flex justify-between text-emerald-700">
+                                <span>Promo Discount ({appliedPromo.code})</span>
+                                <span className="font-medium">−${discountAmount.toFixed(2)}</span>
+                                </div>
+                            )}
                             {(draft.surcharges || []).map((s) => (
                                 <div key={s.label} className="flex justify-between text-amber-700">
                                     <dt>{s.label}</dt>
@@ -424,16 +445,10 @@ function CheckoutContent() {
                                     <dd>${draft.serviceCharge.toFixed(2)}</dd>
                                 </div>
                             )}
-                            {draft.gstAmount > 0 && (
+                            {recalculatedGst > 0 && (
                                 <div className="flex justify-between text-gray-600">
                                     <dt>GST (9%)</dt>
-                                    <dd>${draft.gstAmount.toFixed(2)}</dd>
-                                </div>
-                            )}
-                            {discountAmount > 0 && (
-                                <div className="flex justify-between font-medium text-emerald-700">
-                                    <dt>Promo Discount ({appliedPromo?.code})</dt>
-                                    <dd>−${discountAmount.toFixed(2)}</dd>
+                                    <dd>${recalculatedGst.toFixed(2)}</dd>
                                 </div>
                             )}
                             <div className="flex justify-between border-t border-gray-200 pt-3 text-base font-bold text-gray-900">

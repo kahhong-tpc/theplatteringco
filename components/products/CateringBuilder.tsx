@@ -915,8 +915,20 @@ export default function CateringBuilder({
   const activePresentation = presentations.find(
     (p) => p._id === selectedPresentationId
   );
+  const areAddOnsValid = resolvedSelectedAddOns.every((item) => {
+    if (!item.isFreeFlowBar) return true;
+    const validPax =
+      typeof item.barPax === "number" &&
+      item.barPax >= 20 &&
+      (item.barPax - 20) % paxStep === 0;
+    const validHours =
+      typeof item.barHours === "number" && item.barHours >= 2;
+    return validPax && validHours;
+  });
+
   const isStep2Complete =
-    presentations.length === 0 || Boolean(activePresentation);
+    (presentations.length === 0 || Boolean(activePresentation)) &&
+    areAddOnsValid;
 
   // Step 3 Validation
   const isBillingValid =

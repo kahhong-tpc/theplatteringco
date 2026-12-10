@@ -70,6 +70,8 @@ export interface DeliveryCmsOrderData {
   grandTotal: number;
   paymentMethod?: string;
   paidDate?: string;
+  promoCode?: string;
+  discountAmount?: number;
 }
 
 async function generateDynamicPaynowDataUrl(params: {
@@ -648,6 +650,17 @@ export function DeliveryDocumentPdf({
               <Text>Subtotal</Text>
               <Text>{formatAmount(data.subtotal)}</Text>
             </View>
+            {/* Discount row (add directly below Subtotal) */}
+            {Number(data.discountAmount || 0) > 0 && (
+              <View style={styles.totalRow}>
+                <Text>
+                  {data.promoCode ? `Discount (${data.promoCode})` : "Discount"}
+                </Text>
+                <Text>
+                  -{Number(data.discountAmount).toFixed(2)}
+                </Text>
+              </View>
+            )}
             <View style={styles.totalRow}>
               <Text>Delivery Fee</Text>
               <Text>{formatAmount(data.deliveryFee)}</Text>

@@ -151,6 +151,8 @@ export interface CateringCmsOrderData {
     amount?: number;
     price?: number;
   }>;
+  promoCode?: string;
+  discountAmount?: number;
 }
 
 const styles = StyleSheet.create({
@@ -804,6 +806,17 @@ export function CateringDocumentPdf({
               <Text>Subtotal</Text>
               <Text>{formatAmount(data.subtotal)}</Text>
             </View>
+            {/* Discount row (add directly below Subtotal) */}
+            {Number(data.discountAmount || 0) > 0 && (
+              <View style={styles.totalRow}>
+                <Text>
+                  {data.promoCode ? `Discount (${data.promoCode})` : "Discount"}
+                </Text>
+                <Text>
+                  -{Number(data.discountAmount).toFixed(2)}
+                </Text>
+              </View>
+            )}
             {totalSurcharges > 0 && (
               <View style={styles.totalRow}>
                 <Text>Surcharges</Text>

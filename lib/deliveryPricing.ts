@@ -6,9 +6,12 @@ export const GST_RATE = 0.09;
 
 export function calculateDeliveryPricing(
   subtotal: number,
-  locationSurchargeAmount = 0
+  locationSurchargeAmount = 0,
+  isSelfPickup = false
 ) {
-  const isEmpty = subtotal <= 0;
+  const cleanSubtotal = Number(subtotal.toFixed(2));
+  const isEmpty = cleanSubtotal <= 0;
+
   const isFreeStandardDelivery =
     isEmpty || subtotal >= FREE_DELIVERY_THRESHOLD;
   const standardDeliveryFee = isFreeStandardDelivery ? 0 : BASE_DELIVERY_FEE;
@@ -26,6 +29,21 @@ export function calculateDeliveryPricing(
   const grandTotal = Number(
     (subtotal + totalDeliveryFee + serviceCharge + gstAmount).toFixed(2)
   );
+
+  if (isSelfPickup) {
+    const gstAmount = isEmpty ? 0 : Number((cleanSubtotal * 0.09).toFixed(2));
+    const grandTotal = Number((cleanSubtotal + gstAmount).toFixed(2));
+    return {
+      isEmpty,
+      isFreeStandardDelivery: false,
+      amountToFreeDelivery: 0,
+      standardDeliveryFee: 0,
+      totalDeliveryFee: 0,
+      serviceCharge: 0,
+      gstAmount,
+      grandTotal,
+    };
+  }
 
   return {
     isEmpty,

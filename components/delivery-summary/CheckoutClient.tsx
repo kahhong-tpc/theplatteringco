@@ -54,6 +54,7 @@ export default function CheckoutClient() {
   const [addressLine1, setAddressLine1] = useState<string>("");
   const [buildingName, setBuildingName] = useState<string>("");
   const [unitNumber, setUnitNumber] = useState<string>("");
+  const [isSelfPickup, setIsSelfPickup] = useState<boolean>(false);
 
   // Group 2 - Site Contacts
   const [contact1Title, setContact1Title] = useState<string>("Mr");
@@ -181,6 +182,9 @@ export default function CheckoutClient() {
             setBillingUnitNumber(draft.billingUnitNumber);
           }
           if (draft.paymentMethod) setPaymentMethod(draft.paymentMethod);
+          if (typeof draft.isSelfPickup === "boolean") {
+            setIsSelfPickup(draft.isSelfPickup);
+          }
         } catch {
           sessionStorage.removeItem(DELIVERY_DRAFT_KEY);
         }
@@ -243,6 +247,12 @@ export default function CheckoutClient() {
       return;
     }
 
+    if (isSelfPickup) {
+      setPostalError("");
+      setPostalCoords(null);
+      return;
+    }
+
     const controller = new AbortController();
 
     async function lookupSingaporePostal() {
@@ -290,69 +300,81 @@ export default function CheckoutClient() {
   );
 
   const locationSurcharge = useMemo(
-    () => getLocationSurcharge(postalCode, postalCoords || undefined),
-    [postalCode, postalCoords]
-  );
+  () =>
+    isSelfPickup
+      ? { amount: 0, label: "" }
+      : getLocationSurcharge(postalCode, postalCoords || undefined),
+  [isSelfPickup, postalCode, postalCoords]
+);
 
-  const {
-    totalDeliveryFee,
-    serviceCharge,
-    gstAmount,
-    grandTotal,
-  } = useMemo(
-    () => calculateDeliveryPricing(itemsSubtotal, locationSurcharge.amount),
-    [itemsSubtotal, locationSurcharge.amount]
-  );
+const {
+  totalDeliveryFee,
+  serviceCharge,
+  gstAmount,
+  grandTotal,
+} = useMemo(
+  () =>
+    calculateDeliveryPricing(
+      itemsSubtotal,
+      locationSurcharge.amount,
+      isSelfPickup
+    ),
+  [itemsSubtotal, locationSurcharge.amount, isSelfPickup]
+);
+
+const effectiveBillingSameAsDelivery = !isSelfPickup && billingSameAsDelivery;
 
   // Synced Billing Values
-  const displayedBillingPostal = billingSameAsDelivery
-    ? postalCode
-    : billingPostalCode;
-  const displayedBillingStreet = billingSameAsDelivery
-    ? addressLine1
-    : billingAddressLine1;
-  const displayedBillingBuilding = billingSameAsDelivery
-    ? buildingName
-    : billingBuildingName;
-  const displayedBillingUnit = billingSameAsDelivery
-    ? unitNumber
-    : billingUnitNumber;
+  const displayedBillingPostal = effectiveBillingSameAsDelivery
+  ? postalCode
+  : billingPostalCode;
+const displayedBillingStreet = effectiveBillingSameAsDelivery
+  ? addressLine1
+  : billingAddressLine1;
+const displayedBillingBuilding = effectiveBillingSameAsDelivery
+  ? buildingName
+  : billingBuildingName;
+const displayedBillingUnit = effectiveBillingSameAsDelivery
+  ? unitNumber
+  : billingUnitNumber;
 
-  // Missing Fields Tracker
-  const missingFields = useMemo(() => {
-    const missing: string[] = [];
+const missingFields = useMemo(() => {
+  const missing: string[] = [];
 
-    if (!deliveryDate || deliveryDate < minSelectableDate) {
-      missing.push("Delivery Date");
-    }
+  if (!deliveryDate || deliveryDate < minSelectableDate) {
+    missing.push(isSelfPickup ? "Pickup Date" : "Delivery Date");
+  }
+  if (!isSelfPickup) {
     if (postalCode.trim().length !== 6) missing.push("Delivery Postal Code");
     if (!addressLine1.trim()) missing.push("Street Address");
-    if (!contactName.trim()) missing.push("Contact 1 Name");
-    if (contactPhone.trim().length < 8) missing.push("Contact 1 Mobile");
-    if (!contactEmail.includes("@")) missing.push("Email Address");
+  }
+  if (!contactName.trim()) missing.push("Contact 1 Name");
+  if (contactPhone.trim().length < 8) missing.push("Contact 1 Mobile");
+  if (!contactEmail.includes("@")) missing.push("Email Address");
 
-    if (!billingSameAsDelivery) {
-      if (billingPostalCode.trim().length !== 6) {
-        missing.push("Billing Postal Code");
-      }
-      if (!billingAddressLine1.trim()) {
-        missing.push("Billing Street Address");
-      }
+  if (isSelfPickup || !billingSameAsDelivery) {
+    if (billingPostalCode.trim().length !== 6) {
+      missing.push("Billing Postal Code");
     }
+    if (!billingAddressLine1.trim()) {
+      missing.push("Billing Street Address");
+    }
+  }
 
-    return missing;
-  }, [
-    deliveryDate,
-    minSelectableDate,
-    postalCode,
-    addressLine1,
-    contactName,
-    contactPhone,
-    contactEmail,
-    billingSameAsDelivery,
-    billingPostalCode,
-    billingAddressLine1,
-  ]);
+  return missing;
+}, [
+  isSelfPickup,
+  deliveryDate,
+  minSelectableDate,
+  postalCode,
+  addressLine1,
+  contactName,
+  contactPhone,
+  contactEmail,
+  billingSameAsDelivery,
+  billingPostalCode,
+  billingAddressLine1,
+]);
 
   const isFormValid = missingFields.length === 0;
   const blockedLabel =
@@ -376,14 +398,16 @@ export default function CheckoutClient() {
       ? `${contact2CountryCode}${contact2Phone.trim().replace(/^0+/, "")}`
       : "";
 
-    const fullDeliveryAddress = [
-      addressLine1.trim(),
-      buildingName.trim(),
-      unitNumber.trim(),
-      postalCode.trim() ? `Singapore ${postalCode.trim()}` : "",
-    ]
-      .filter(Boolean)
-      .join(", ");
+    const fullDeliveryAddress = isSelfPickup
+      ? "Self-Pickup"
+      : [
+          addressLine1.trim(),
+          buildingName.trim(),
+          unitNumber.trim(),
+          postalCode.trim() ? `Singapore ${postalCode.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
 
     const fullBillingAddress = billingSameAsDelivery
       ? fullDeliveryAddress
@@ -434,6 +458,7 @@ export default function CheckoutClient() {
     const deliveryDraft = {
       referenceId,
       memberId: member?._id || "",
+      isSelfPickup,
       deliveryDate,
       timeSlot,
       postalCode,
@@ -477,6 +502,7 @@ export default function CheckoutClient() {
       UNIFIED_DRAFT_KEY,
       JSON.stringify({
         flowType: "delivery",
+        isSelfPickup,
         referenceId,
         returnPath: window.location.pathname,
         preferredPaymentMethod: paymentMethod,
@@ -494,7 +520,8 @@ export default function CheckoutClient() {
         gstAmount,
         grandTotal,
         rawOrderPayload: {
-          orderType: "DELIVERY",
+          orderType: isSelfPickup ? "PICKUP" : "DELIVERY",
+          isSelfPickup,
           checkoutId: referenceId,
           orderId: referenceId,
           memberId: member?._id || "",
@@ -666,20 +693,47 @@ export default function CheckoutClient() {
     <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
       {/* LEFT COLUMN: 8 of 12 cols */}
       <div className="space-y-6 lg:col-span-8">
-        {/* GROUP 1 - DELIVERY */}
+          {/* GROUP 1 - DELIVERY */}
         <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
           <div className="border-b border-gray-100 pb-3">
             <h2 className="text-xl font-bold text-gray-900">1. Delivery</h2>
             <p className="mt-1 text-sm text-gray-600">
               Choose your delivery slot and destination address in Singapore.
             </p>
+            <label className="mt-3 inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-800">
+              <input
+                type="checkbox"
+                checked={isSelfPickup}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsSelfPickup(checked);
+                  if (checked) {
+                    setBillingSameAsDelivery(false);
+                    if (!billingPostalCode && postalCode) {
+                      setBillingPostalCode(postalCode);
+                    }
+                    if (!billingAddressLine1 && addressLine1) {
+                      setBillingAddressLine1(addressLine1);
+                    }
+                    if (!billingBuildingName && buildingName) {
+                      setBillingBuildingName(buildingName);
+                    }
+                    if (!billingUnitNumber && unitNumber) {
+                      setBillingUnitNumber(unitNumber);
+                    }
+                  }
+                }}
+                className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
+              />
+              Self-pickup
+            </label>
           </div>
 
-          {/* Delivery Date & Time Slot */}
+          {/* Date & Time Slot (switches label between Delivery and Pickup) */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-sm font-medium text-gray-700">
-                Delivery Date *
+                {isSelfPickup ? "Pick up Date *" : "Delivery Date *"}
               </label>
               <input
                 type="date"
@@ -693,7 +747,7 @@ export default function CheckoutClient() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700">
-                Delivery Time Slot *
+                {isSelfPickup ? "Pickup Time Slot *" : "Delivery Time Slot *"}
               </label>
               <select
                 value={timeSlot}
@@ -709,82 +763,87 @@ export default function CheckoutClient() {
             </div>
           </div>
 
-          {/* Postal Code* */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Postal code *{" "}
-              {lookingUpPostal && (
-                <span className="ml-1 text-xs font-normal text-gray-500">
-                  Looking up...
-                </span>
-              )}
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              required
-              placeholder="e.g. 098269"
-              value={postalCode}
-              onChange={(e) =>
-                setPostalCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
-            />
-            {postalError && (
-              <p className="mt-1 text-xs text-red-600">{postalError}</p>
-            )}
-            {locationSurcharge.amount > 0 && (
-              <p className="mt-1 text-xs font-medium text-amber-700">
-                +${locationSurcharge.amount.toFixed(2)}{" "}
-                {locationSurcharge.label} applies
-              </p>
-            )}
-          </div>
+          {/* Destination Address Fields (hidden when Self-pickup is checked) */}
+          {!isSelfPickup && (
+            <>
+              {/* Postal Code* */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Postal code *{" "}
+                  {lookingUpPostal && (
+                    <span className="ml-1 text-xs font-normal text-gray-500">
+                      Looking up...
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  placeholder="e.g. 098269"
+                  value={postalCode}
+                  onChange={(e) =>
+                    setPostalCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                />
+                {postalError && (
+                  <p className="mt-1 text-xs text-red-600">{postalError}</p>
+                )}
+                {locationSurcharge.amount > 0 && (
+                  <p className="mt-1 text-xs font-medium text-amber-700">
+                    +${locationSurcharge.amount.toFixed(2)}{" "}
+                    {locationSurcharge.label} applies
+                  </p>
+                )}
+              </div>
 
-          {/* Street Address* */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Street Address *
-            </label>
-            <input
-              type="text"
-              required
-              placeholder="Auto-fills from postal code (or enter street address)"
-              value={addressLine1}
-              onChange={(e) => setAddressLine1(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
-            />
-          </div>
+              {/* Street Address* */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Street Address *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Auto-fills from postal code (or enter street address)"
+                  value={addressLine1}
+                  onChange={(e) => setAddressLine1(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-          {/* Building & Unit or Room */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">
-                Building
-              </label>
-              <input
-                type="text"
-                placeholder="Building / Condo / Venue name"
-                value={buildingName}
-                onChange={(e) => setBuildingName(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
-              />
-            </div>
+              {/* Building & Unit or Room */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700">
+                    Building
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Building / Condo / Venue name"
+                    value={buildingName}
+                    onChange={(e) => setBuildingName(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700">
-                Unit or room
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. #12-01"
-                value={unitNumber}
-                onChange={(e) => setUnitNumber(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
-              />
-            </div>
-          </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700">
+                    Unit or room
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. #12-01"
+                    value={unitNumber}
+                    onChange={(e) => setUnitNumber(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </section>
 
         {/* GROUP 2 - SITE CONTACTS */}
@@ -941,95 +1000,97 @@ export default function CheckoutClient() {
         </section>
 
         {/* GROUP 3 - BILLING */}
-        <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-          <div className="border-b border-gray-100 pb-3">
-            <h2 className="text-xl font-bold text-gray-900">3. Billing</h2>
-          </div>
+     <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+       <div className="border-b border-gray-100 pb-3">
+         <h2 className="text-xl font-bold text-gray-900">3. Billing</h2>
+       </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-800">
-            <input
-              type="checkbox"
-              checked={billingSameAsDelivery}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setBillingSameAsDelivery(checked);
-                if (!checked) {
-                  setBillingPostalCode(postalCode);
-                  setBillingAddressLine1(addressLine1);
-                  setBillingBuildingName(buildingName);
-                  setBillingUnitNumber(unitNumber);
-                }
-              }}
-              className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
-            />
-            Billing details are the same as delivery
-          </label>
+       {!isSelfPickup && (
+         <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-800">
+           <input
+             type="checkbox"
+             checked={billingSameAsDelivery}
+             onChange={(e) => {
+               const checked = e.target.checked;
+               setBillingSameAsDelivery(checked);
+               if (!checked) {
+                 setBillingPostalCode(postalCode);
+                 setBillingAddressLine1(addressLine1);
+                 setBillingBuildingName(buildingName);
+                 setBillingUnitNumber(unitNumber);
+               }
+             }}
+             className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
+           />
+           Billing details are the same as delivery
+         </label>
+       )}
 
-          <div className="space-y-4 pt-1">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">
-                Postal code *
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                disabled={billingSameAsDelivery}
-                placeholder="e.g. 048616"
-                value={displayedBillingPostal}
-                onChange={(e) =>
-                  setBillingPostalCode(
-                    e.target.value.replace(/\D/g, "").slice(0, 6)
-                  )
-                }
-                className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-              />
-            </div>
+       <div className="space-y-4 pt-1">
+         <div>
+           <label className="block text-sm font-medium text-gray-700">
+             Postal code *
+           </label>
+           <input
+             type="text"
+             inputMode="numeric"
+             maxLength={6}
+             disabled={effectiveBillingSameAsDelivery}
+             placeholder="e.g. 048616"
+             value={displayedBillingPostal}
+             onChange={(e) =>
+               setBillingPostalCode(
+                 e.target.value.replace(/\D/g, "").slice(0, 6)
+               )
+             }
+             className="mt-1 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+           />
+         </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700">
-                Street Address *
-              </label>
-              <input
-                type="text"
-                disabled={billingSameAsDelivery}
-                placeholder="Billing street address"
-                value={displayedBillingStreet}
-                onChange={(e) => setBillingAddressLine1(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-              />
-            </div>
+         <div>
+           <label className="block text-sm font-medium text-gray-700">
+             Street Address *
+           </label>
+           <input
+             type="text"
+             disabled={effectiveBillingSameAsDelivery}
+             placeholder="Billing street address"
+             value={displayedBillingStreet}
+             onChange={(e) => setBillingAddressLine1(e.target.value)}
+             className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+           />
+         </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Building
-                </label>
-                <input
-                  type="text"
-                  disabled={billingSameAsDelivery}
-                  placeholder="Building name"
-                  value={displayedBillingBuilding}
-                  onChange={(e) => setBillingBuildingName(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Unit or room
-                </label>
-                <input
-                  type="text"
-                  disabled={billingSameAsDelivery}
-                  placeholder="e.g. #10-01"
-                  value={displayedBillingUnit}
-                  onChange={(e) => setBillingUnitNumber(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-                />
-              </div>
-            </div>
-          </div>
-        </section>
+         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+           <div>
+             <label className="block text-sm font-medium text-gray-700">
+               Building
+             </label>
+             <input
+               type="text"
+               disabled={effectiveBillingSameAsDelivery}
+               placeholder="Building name"
+               value={displayedBillingBuilding}
+               onChange={(e) => setBillingBuildingName(e.target.value)}
+               className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+             />
+           </div>
+           <div>
+             <label className="block text-sm font-medium text-gray-700">
+               Unit or room
+             </label>
+             <input
+               type="text"
+               disabled={effectiveBillingSameAsDelivery}
+               placeholder="e.g. #10-01"
+               value={displayedBillingUnit}
+               onChange={(e) => setBillingUnitNumber(e.target.value)}
+               className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+             />
+           </div>
+         </div>
+       </div>
+     </section>
 
         {/* GROUP 4 - PAYMENT METHOD */}
         <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -1138,6 +1199,7 @@ export default function CheckoutClient() {
       <div className="lg:col-span-4">
         <DeliveryOrderSummary
           mode="checkout"
+          isSelfPickup={isSelfPickup}
           locationSurcharge={locationSurcharge}
           footerSlot={
             showLoggedInUI ? (

@@ -19,12 +19,14 @@ import { BinIcon } from "@/components/ui/Icons";
 export interface DeliveryOrderSummaryProps {
   mode?: "catalog" | "checkout";
   locationSurcharge?: { amount: number; label: string };
+  isSelfPickup?: boolean;
   footerSlot?: React.ReactNode;
 }
 
 export default function DeliveryOrderSummary({
   mode = "catalog",
   locationSurcharge,
+  isSelfPickup = false,
   footerSlot,
 }: DeliveryOrderSummaryProps) {
   const router = useRouter();
@@ -55,11 +57,11 @@ export default function DeliveryOrderSummary({
     };
   }, [syncSchedule]);
 
-  const surchargeAmount = locationSurcharge?.amount ?? 0;
+  const surchargeAmount = isSelfPickup ? 0 : (locationSurcharge?.amount ?? 0);
 
   const pricing = useMemo(
-    () => calculateDeliveryPricing(subtotal, surchargeAmount),
-    [subtotal, surchargeAmount]
+    () => calculateDeliveryPricing(subtotal, surchargeAmount, isSelfPickup),
+    [subtotal, surchargeAmount, isSelfPickup]
   );
 
   function handleProceedToCheckout() {
@@ -231,34 +233,38 @@ export default function DeliveryOrderSummary({
           </span>
         </div>
 
-        <div className="flex items-center justify-between text-neutral-700">
-          <span>Standard Delivery</span>
-          {pricing.isFreeStandardDelivery && !pricing.isEmpty ? (
-            <span className="font-medium text-emerald-700">Complimentary</span>
-          ) : (
-            <span className="font-medium text-neutral-900">
-              {pricing.isEmpty
-                ? "S$0.00"
-                : `S$${pricing.standardDeliveryFee.toFixed(2)}`}
-            </span>
-          )}
-        </div>
+        {!isSelfPickup && (
+          <>
+            <div className="flex items-center justify-between text-neutral-700">
+              <span>Standard Delivery</span>
+              {pricing.isFreeStandardDelivery && !pricing.isEmpty ? (
+                <span className="font-medium text-emerald-700">Complimentary</span>
+              ) : (
+                <span className="font-medium text-neutral-900">
+                  {pricing.isEmpty
+                    ? "S$0.00"
+                    : `S$${pricing.standardDeliveryFee.toFixed(2)}`}
+                </span>
+              )}
+            </div>
 
-        {surchargeAmount > 0 && (
-          <div className="flex items-center justify-between text-neutral-700">
-            <span>{locationSurcharge?.label || "Location Surcharge"}</span>
-            <span className="font-medium text-amber-700">
-              +S${surchargeAmount.toFixed(2)}
-            </span>
-          </div>
+            {surchargeAmount > 0 && (
+              <div className="flex items-center justify-between text-neutral-700">
+                <span>{locationSurcharge?.label || "Location Surcharge"}</span>
+                <span className="font-medium text-amber-700">
+                  +S${surchargeAmount.toFixed(2)}
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-neutral-700">
+              <span>Service Charge (10%)</span>
+              <span className="font-medium text-neutral-900">
+                S${pricing.serviceCharge.toFixed(2)}
+              </span>
+            </div>
+          </>
         )}
-
-        <div className="flex items-center justify-between text-neutral-700">
-          <span>Service Charge (10%)</span>
-          <span className="font-medium text-neutral-900">
-            S${pricing.serviceCharge.toFixed(2)}
-          </span>
-        </div>
 
         <div className="flex items-center justify-between text-neutral-700">
           <span>GST (9%)</span>
@@ -267,13 +273,15 @@ export default function DeliveryOrderSummary({
           </span>
         </div>
 
-        <p className="pt-1 text-xs text-neutral-500">
-          {pricing.isEmpty
-            ? `Delivery is complimentary from S$${FREE_DELIVERY_THRESHOLD}.`
-            : pricing.isFreeStandardDelivery
-            ? "You've unlocked complimentary standard delivery!"
-            : `S$${pricing.amountToFreeDelivery.toFixed(2)} more for complimentary standard delivery.`}
-        </p>
+        {!isSelfPickup && (
+          <p className="pt-1 text-xs text-neutral-500">
+            {pricing.isEmpty
+              ? `Delivery is complimentary from S$${FREE_DELIVERY_THRESHOLD}.`
+              : pricing.isFreeStandardDelivery
+              ? "You've unlocked complimentary standard delivery!"
+              : `S$${pricing.amountToFreeDelivery.toFixed(2)} more for complimentary standard delivery.`}
+          </p>
+        )}
 
         <div className="flex items-center justify-between border-t border-neutral-200 pt-2.5 text-base font-semibold text-neutral-900">
           <span>Total</span>

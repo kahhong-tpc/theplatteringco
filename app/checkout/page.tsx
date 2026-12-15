@@ -93,6 +93,12 @@ function CheckoutContent() {
         );
     }
 
+    const isSelfPickup = Boolean(
+        (draft.rawOrderPayload as any)?.isSelfPickup ||
+        (draft as any)?.isSelfPickup ||
+        draft.deliveryAddress?.trim().toLowerCase() === "self-pickup"
+    );
+
     // 1. Live pricing recalculation in app/checkout/page.tsx
     const subtotal = Number(draft?.subtotal || 0);
     const discountAmount = appliedPromo ? Number(appliedPromo.discountAmount || 0) : 0;
@@ -271,16 +277,25 @@ function CheckoutContent() {
                 <div className="space-y-6 lg:col-span-7">
                     {/* Contact & Address Recap */}
                     <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-                        <h2 className="text-base font-bold text-gray-900">Contact & Delivery Details</h2>
+                        <h2 className="text-base font-bold text-gray-900">
+                            {isSelfPickup ? "Contact & Pickup Details" : "Contact & Delivery Details"}
+                        </h2>
                         <div className="mt-3 space-y-1.5 text-sm text-gray-600">
                             <p>
                                 <span className="font-medium text-gray-900">{draft.customerName}</span> •{" "}
                                 {draft.customerPhone} • {draft.customerEmail}
                             </p>
-                            <p>
-                                <span className="font-medium text-gray-900">Delivery:</span>{" "}
-                                {draft.deliveryAddress}
-                            </p>
+                            {isSelfPickup ? (
+                                <p>
+                                    <span className="font-medium text-gray-900">Pickup:</span>{" "}
+                                    3015 Bedok North Street 5, #04-03, Shimei East Kitchen, Singapore 486350
+                                </p>
+                            ) : (
+                                <p>
+                                    <span className="font-medium text-gray-900">Delivery:</span>{" "}
+                                    {draft.deliveryAddress}
+                                </p>
+                            )}
                         </div>
                     </section>
 

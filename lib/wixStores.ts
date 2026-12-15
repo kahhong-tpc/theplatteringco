@@ -2,6 +2,7 @@
 import { createClient, ApiKeyStrategy, OAuthStrategy } from "@wix/sdk";
 import { collections, products } from "@wix/stores";
 import { items } from "@wix/data";
+import { unstable_cache } from "next/cache";
 
 const DELIVERY_PREFIX = "[Delivery]";
 const BLACKOUT_COLLECTION_ID = "CategoryBlackoutDates";
@@ -23,7 +24,7 @@ export interface ProductPurchaseOption {
   inStock?: boolean;
   images?: string[];
   description?: string;
-  choices?: Record<string, string>; // Add this
+  choices?: Record<string, string>;
 }
 
 export interface DeliveryProduct {
@@ -50,6 +51,8 @@ export interface DeliveryCategorySection {
   slug: string;
   items: DeliveryProduct[];
 }
+
+type QuantityRulesMap = Map<string, { minOrderQty: number; qtyStep: number }>;
 
 async function getStorefrontClient() {
   const client = createClient({
@@ -167,7 +170,7 @@ function stripHtml(html?: string): string {
 function mapStoreProduct(
   p: any,
   collectionNameById: Map<string, string>,
-  rulesMap?: Map<string, { minOrderQty: number; qtyStep: number }>
+  rulesMap?: QuantityRulesMap
 ): DeliveryProduct {
   const numericPrice = Number(p.priceData?.price ?? p.price?.price ?? 0);
   const mainImageUrl = resolveWixImageUrl(p.media?.mainMedia?.image?.url);
@@ -331,49 +334,45 @@ function mapStoreProduct(
   };
 }
 
-async function buildQuantityRulesMap(
-  cmsWix: ReturnType<typeof getCmsAdminClient>,
-  rows: any[]
-): Promise<Map<string, { minOrderQty: number; qtyStep: number }>> {
-  const map = new Map<string, { minOrderQty: number; qtyStep: number }>();
+async function buildQuantityRulesMap(rows: any[]): Promise<QuantityRulesMap> {
+  const map: QuantityRulesMap = new Map();
   if (rows.length === 0) return map;
 
   const storefrontDataWix = await getStorefrontDataClient();
 
-  await Promise.all(
-    rows.map(async (row) => {
-      const ruleId = String(row?._id || row?.data?._id || "");
-      const data = row?.data || row || {};
-      const minOrderQty = Math.max(1, Math.floor(Number(data.minOrderQty || 1)));
-      const qtyStep = Math.max(1, Math.floor(Number(data.qtyStep || 1)));
+  for (const row of rows) {
+    const ruleId = String(row?._id || row?.data?._id || "");
+    const data = row?.data || row || {};
+    const minOrderQty = Math.max(1, Math.floor(Number(data.minOrderQty || 1)));
+    const qtyStep = Math.max(1, Math.floor(Number(data.qtyStep || 1)));
 
-      let linkedProducts: any[] = Array.isArray(data.products)
-        ? data.products
-        : Array.isArray(row?.products)
-        ? row.products
-        : [];
+    let linkedProducts: any[] = Array.isArray(data.products)
+      ? data.products
+      : Array.isArray(row?.products)
+      ? row.products
+      : [];
 
-      if (linkedProducts.length === 0 && ruleId) {
-        try {
-          const refRes = await storefrontDataWix.items.queryReferenced(
-            QUANTITY_RULES_COLLECTION_ID,
-            ruleId,
-            "products"
-          );
-          linkedProducts = refRes.items || [];
-        } catch (err) {
-          console.error(`[QuantityRules] queryReferenced failed for ${ruleId}:`, err);
-        }
+    if (linkedProducts.length === 0 && ruleId) {
+      try {
+        const refRes = await storefrontDataWix.items.queryReferenced(
+          QUANTITY_RULES_COLLECTION_ID,
+          ruleId,
+          "products",
+          { limit: 100 }
+        );
+        linkedProducts = refRes.items || [];
+      } catch (err) {
+        console.warn(`[QuantityRules] Skipping rule ${ruleId}:`, err);
       }
+    }
 
-      for (const prod of linkedProducts) {
-        const productId =
-          typeof prod === "string" ? prod : String(prod?._id || prod?.id || "");
-        if (!productId) continue;
-        map.set(productId, { minOrderQty, qtyStep });
-      }
-    })
-  );
+    for (const prod of linkedProducts) {
+      const productId =
+        typeof prod === "string" ? prod : String(prod?._id || prod?.id || "");
+      if (!productId) continue;
+      map.set(productId, { minOrderQty, qtyStep });
+    }
+  }
 
   return map;
 }
@@ -409,12 +408,12 @@ function mapBlackoutRules(rows: any[]): BlackoutDateRule[] {
     .filter((rule) => Boolean(rule.startDate));
 }
 
-export async function getDeliveryCatalogData(
+const fetchDeliveryCatalogDataUncached = async (
   orderedCategoryNames?: string[]
 ): Promise<{
   sections: DeliveryCategorySection[];
   blackoutDates: BlackoutDateRule[];
-}> {
+}> => {
   const storefrontWix = await getStorefrontClient();
   const cmsWix = getCmsAdminClient();
 
@@ -441,7 +440,7 @@ export async function getDeliveryCatalogData(
         : Promise.resolve({ items: [] }),
     ]);
 
-  const rulesMap = await buildQuantityRulesMap(cmsWix, qtyRulesRes.items || []);
+  const rulesMap = await buildQuantityRulesMap(qtyRulesRes.items || []);
 
   const allCollections = collectionsRes.items || [];
   const collectionNameById = new Map<string, string>();
@@ -489,11 +488,17 @@ export async function getDeliveryCatalogData(
   }
 
   return { sections, blackoutDates };
-}
+};
 
-export async function getDeliveryProductBySlug(
+export const getDeliveryCatalogData = unstable_cache(
+  fetchDeliveryCatalogDataUncached,
+  ["delivery-catalog-data"],
+  { revalidate: 300, tags: ["delivery-catalog", "quantity-rules"] }
+);
+
+const fetchDeliveryProductBySlugUncached = async (
   slug: string
-): Promise<DeliveryProduct | null> {
+): Promise<DeliveryProduct | null> => {
   const storefrontWix = await getStorefrontClient();
   const cmsWix = getCmsAdminClient();
 
@@ -512,7 +517,7 @@ export async function getDeliveryProductBySlug(
       : Promise.resolve({ items: [] }),
   ]);
 
-  const rulesMap = await buildQuantityRulesMap(cmsWix, qtyRulesRes.items || []);
+  const rulesMap = await buildQuantityRulesMap(qtyRulesRes.items || []);
 
   const collectionNameById = new Map<string, string>();
   (collectionsRes.items || []).forEach((c: any) => {
@@ -524,5 +529,10 @@ export async function getDeliveryProductBySlug(
   const p: any = res.items?.[0];
   if (!p) return null;
   return mapStoreProduct(p, collectionNameById, rulesMap);
-  
-}
+};
+
+export const getDeliveryProductBySlug = unstable_cache(
+  fetchDeliveryProductBySlugUncached,
+  ["delivery-product-by-slug"],
+  { revalidate: 300, tags: ["delivery-catalog", "quantity-rules"] }
+);

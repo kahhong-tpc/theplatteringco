@@ -26,10 +26,46 @@ const storesClient = createClient({
   }),
 });
 
+function extractAdditionalInfoTags(p: any): {
+  dietaryTags: string[];
+  allergens: string[];
+} {
+  const dietarySet = new Set<string>();
+  const allergenSet = new Set<string>();
+
+  const sections: Array<{ title?: string; description?: string }> =
+    Array.isArray(p.additionalInfoSections) ? p.additionalInfoSections : [];
+
+  for (const sec of sections) {
+    const title = String(sec.title || "").trim().toLowerCase();
+    const cleanText = String(sec.description || "")
+      .replace(/<[^>]+>/g, " ")
+      .trim();
+
+    if (!cleanText) continue;
+
+    const tokens = cleanText
+      .split(/[,;|•\n]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    if (title === "dietary" || title === "dietary tags") {
+      for (const t of tokens) dietarySet.add(t);
+    } else if (title === "allergens" || title === "contains") {
+      for (const t of tokens) allergenSet.add(t);
+    }
+  }
+
+  return {
+    dietaryTags: Array.from(dietarySet),
+    allergens: Array.from(allergenSet),
+  };
+}
+
 function resolveProductPrice(p: any): number {
   return Number(
     p.priceData?.price ??
-      p.price ??
+      p.price?.price ??
       p.actualPriceRange?.minValue?.amount ??
       0
   );
@@ -52,7 +88,7 @@ export async function GET() {
   try {
     const [productsRes, collectionsRes] = await Promise.all([
       storesClient.products.queryProducts().limit(100).find(),
-      storesClient.collections.queryCollections().limit(50).find(),
+      storesClient.collections.queryCollections().limit(100).find(),
     ]);
 
     const collectionMap = new Map<string, { name: string; slug: string }>();
@@ -87,7 +123,6 @@ export async function GET() {
               Boolean(c) && c!.name.toLowerCase() !== "all products"
           );
 
-        // Match categories starting with [Catering] or [Delivery]
         const cateringCols = matchedCols.filter((c) =>
           /^\[catering\]/i.test(c.name)
         );
@@ -95,12 +130,12 @@ export async function GET() {
           /^\[delivery\]/i.test(c.name)
         );
 
-        // Exclude products that do not belong to any [Catering] or [Delivery] category
         if (cateringCols.length === 0 && deliveryCols.length === 0) {
           return [];
         }
 
-        // 1. Emit one entry per [Catering] category
+        const { dietaryTags, allergens } = extractAdditionalInfoTags(p);
+
         if (cateringCols.length > 0) {
           return cateringCols.map((col): SearchIndexItem => {
             const cleanCategory = stripBracketPrefix(col.name) || "Catering";
@@ -113,14 +148,19 @@ export async function GET() {
               href: col.slug ? `/catering/${col.slug}` : "/catering",
               price: resolveProductPrice(p),
               imageUrl: resolveProductImage(p),
-              dietaryTags: [],
-              allergens: [],
-              keywords: [col.name, cleanCategory, col.slug],
+              dietaryTags,
+              allergens,
+              keywords: [
+                col.name,
+                cleanCategory,
+                col.slug,
+                ...dietaryTags,
+                ...allergens,
+              ],
             };
           });
         }
 
-        // 2. Otherwise emit for the [Delivery] category
         const primaryDeliveryCol = deliveryCols[0];
         const cleanDeliveryCategory =
           stripBracketPrefix(primaryDeliveryCol.name) || "Delivery";
@@ -135,13 +175,17 @@ export async function GET() {
             href: slug ? `/delivery/${slug}` : "/delivery",
             price: resolveProductPrice(p),
             imageUrl: resolveProductImage(p),
-            dietaryTags: [],
-            allergens: [],
-            keywords: deliveryCols.flatMap((c) => [
-              c.name,
-              stripBracketPrefix(c.name),
-              c.slug,
-            ]),
+            dietaryTags,
+            allergens,
+            keywords: [
+              ...deliveryCols.flatMap((c) => [
+                c.name,
+                stripBracketPrefix(c.name),
+                c.slug,
+              ]),
+              ...dietaryTags,
+              ...allergens,
+            ],
           },
         ];
       });

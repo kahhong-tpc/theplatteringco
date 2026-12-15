@@ -4,34 +4,9 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { contactInfo, searchIndex, trendingSearches } from "@/lib/data";
+import { contactInfo, trendingSearches } from "@/lib/data";
 import { CloseIcon, SearchIcon } from "@/components/ui/Icons";
-import type { SearchIndexItem } from "@/app/api/search/index/route";
-import { searchCatalogItems } from "@/lib/searchCatalog";
-
-const DIETARY_CHIPS = [
-  "Halal",
-  "Vegetarian",
-  "No Beef",
-  "No Seafood",
-  "No Pork",
-  "Non-Spicy",
-];
-
-const STATIC_PAGE_ITEMS: SearchIndexItem[] = (searchIndex || []).map(
-  ([name, kind, href], idx) => ({
-    id: `page-${idx}`,
-    type: href?.startsWith("/delivery") ? "delivery" : "catering",
-    title: name,
-    description: "",
-    category: kind,
-    href,
-    price: 0,
-    dietaryTags: [],
-    allergens: [],
-    keywords: [kind],
-  })
-);
+import { useCatalogSearch } from "@/hooks/useCatalogSearch";
 
 function SearchResultsContent() {
   const router = useRouter();
@@ -44,9 +19,8 @@ function SearchResultsContent() {
       .map((s) => s.trim())
       .filter(Boolean)
   );
-  const [liveItems, setLiveItems] = useState<SearchIndexItem[]>([]);
-  const [loading, setLoading] = useState(true);
 
+  // Sync local state when browser back/forward navigation updates URL params
   useEffect(() => {
     setQuery(searchParams.get("q") || "");
     setSelectedChips(
@@ -57,58 +31,43 @@ function SearchResultsContent() {
     );
   }, [searchParams]);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/search/index")
-      .then((res) => res.json())
-      .then((data) => {
-        if (!cancelled && Array.isArray(data.items)) {
-          setLiveItems(data.items);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { results, parsed, debouncedQuery, availableChips, loading } =
+    useCatalogSearch({
+      query,
+      selectedChips,
+      debounceMs: 300,
+      minQueryLength: 1,
+    });
 
-  const syncUrl = (nextQ: string, nextChips: string[]) => {
+  // Update URL only after the user pauses typing (300ms) or toggles a chip
+  useEffect(() => {
     const params = new URLSearchParams();
-    if (nextQ.trim()) params.set("q", nextQ.trim());
-    if (nextChips.length > 0) params.set("dietary", nextChips.join(","));
+    if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+    if (selectedChips.length > 0) {
+      params.set("dietary", selectedChips.join(","));
+    }
     const qs = params.toString();
-    router.replace(qs ? `/search?${qs}` : "/search", { scroll: false });
-  };
+    const nextUrl = qs ? `/search?${qs}` : "/search";
+    const currentQs = searchParams.toString();
+    const currentUrl = currentQs ? `/search?${currentQs}` : "/search";
+
+    if (nextUrl !== currentUrl) {
+      router.replace(nextUrl, { scroll: false });
+    }
+  }, [debouncedQuery, selectedChips, router, searchParams]);
 
   const toggleChip = (chip: string) => {
-    const next = selectedChips.includes(chip)
-      ? selectedChips.filter((c) => c !== chip)
-      : [...selectedChips, chip];
-    setSelectedChips(next);
-    syncUrl(query, next);
+    setSelectedChips((prev) =>
+      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]
+    );
   };
-
-  const mergedCatalog = useMemo(() => {
-    const seen = new Set(
-      liveItems.map((i) => `${i.href}::${i.title.toLowerCase()}`)
-    );
-    const extras = STATIC_PAGE_ITEMS.filter(
-      (s) => !seen.has(`${s.href}::${s.title.toLowerCase()}`)
-    );
-    return [...liveItems, ...extras];
-  }, [liveItems]);
-
-  const { results, parsed } = useMemo(
-    () => searchCatalogItems(mergedCatalog, query, selectedChips),
-    [mergedCatalog, query, selectedChips]
-  );
 
   // Deduplicate every destination page linked to the matched results
   const relatedPages = useMemo(() => {
-    const map = new Map<string, { href: string; title: string; subtitle: string }>();
+    const map = new Map<
+      string,
+      { href: string; title: string; subtitle: string }
+    >();
     for (const item of results) {
       if (!item.href) continue;
       if (!map.has(item.href)) {
@@ -124,7 +83,8 @@ function SearchResultsContent() {
 
   const cateringItems = results.filter((r) => r.type === "catering");
   const deliveryItems = results.filter((r) => r.type === "delivery");
-  const hasCriteria = query.trim().length > 0 || selectedChips.length > 0;
+  const hasCriteria =
+    debouncedQuery.trim().length > 0 || selectedChips.length > 0;
 
   return (
     <main className="mx-auto max-w-[1100px] px-[clamp(20px,3vw,40px)] pb-24 pt-32 text-ink">
@@ -138,20 +98,16 @@ function SearchResultsContent() {
           <input
             type="text"
             value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              syncUrl(e.target.value, selectedChips);
-            }}
+            onChange={(e) => setQuery(e.target.value)}
             placeholder="Search collections, catering menus, dishes or dietary needs"
             className="search-input h-14 min-w-0 flex-1 bg-transparent p-0 text-[clamp(20px,2.4vw,30px)] font-light text-ink focus:outline-none"
           />
-          {hasCriteria && (
+          {(query.length > 0 || selectedChips.length > 0) && (
             <button
               type="button"
               onClick={() => {
                 setQuery("");
                 setSelectedChips([]);
-                syncUrl("", []);
               }}
               className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent text-[13px] text-mute hover:text-ink"
             >
@@ -161,29 +117,31 @@ function SearchResultsContent() {
           )}
         </div>
 
-        {/* Dietary Chips */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-[11px] uppercase tracking-[0.14em] text-mute">
-            Dietary
-          </span>
-          {DIETARY_CHIPS.map((chip) => {
-            const active = selectedChips.includes(chip);
-            return (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => toggleChip(chip)}
-                className={`h-8 cursor-pointer border px-3.5 text-[12px] transition-colors ${
-                  active
-                    ? "border-ink bg-ink text-white"
-                    : "border-line bg-white text-ink-soft hover:border-ink hover:text-ink"
-                }`}
-              >
-                {chip}
-              </button>
-            );
-          })}
-        </div>
+        {/* Dietary Chips (only rendered when tagged items exist) */}
+        {availableChips.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[11px] uppercase tracking-[0.14em] text-mute">
+              Dietary
+            </span>
+            {availableChips.map((chip) => {
+              const active = selectedChips.includes(chip);
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => toggleChip(chip)}
+                  className={`h-8 cursor-pointer border px-3.5 text-[12px] transition-colors ${
+                    active
+                      ? "border-ink bg-ink text-white"
+                      : "border-line bg-white text-ink-soft hover:border-ink hover:text-ink"
+                  }`}
+                >
+                  {chip}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {(parsed.requiredDietary.length > 0 ||
           parsed.excludedAllergens.length > 0) && (
@@ -212,10 +170,7 @@ function SearchResultsContent() {
                 <button
                   key={t}
                   type="button"
-                  onClick={() => {
-                    setQuery(t);
-                    syncUrl(t, selectedChips);
-                  }}
+                  onClick={() => setQuery(t)}
                   className="h-10 cursor-pointer border border-ink bg-white px-5 text-[13px] text-ink transition-colors hover:bg-ink hover:text-white"
                 >
                   {t}
@@ -226,7 +181,7 @@ function SearchResultsContent() {
         ) : results.length === 0 ? (
           <div className="space-y-2">
             <p className="text-base font-medium text-ink">
-              Nothing found for &ldquo;{query}&rdquo;.
+              Nothing found for &ldquo;{debouncedQuery}&rdquo;.
             </p>
             <p className="text-sm text-ink-soft">
               Our team can help at {contactInfo.phone} or {contactInfo.email}.

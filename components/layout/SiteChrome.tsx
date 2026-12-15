@@ -1,3 +1,4 @@
+// components/layout/SiteChrome.tsx
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -5,11 +6,17 @@ import Header from "./Header";
 import MenuDrawer from "./MenuDrawer";
 import SearchPanel from "./SearchPanel";
 import ContactPanel from "./ContactPanel";
+import CartDrawer from "./CartDrawer";
 
-type PanelName = "menu" | "search" | "contact";
-const CLOSE_MS: Record<PanelName, number> = { menu: 340, search: 300, contact: 340 };
+type PanelName = "menu" | "search" | "contact" | "cart";
+const CLOSE_MS: Record<PanelName, number> = {
+  menu: 340,
+  search: 300,
+  contact: 340,
+  cart: 340,
+};
 
-/** Header plus the three overlay panels. Only one panel is open at a time. */
+/** Header plus the four overlay panels. Only one panel is open at a time. */
 export default function SiteChrome() {
   const [open, setOpen] = useState<PanelName | null>(null);
   const [closing, setClosing] = useState(false);
@@ -51,13 +58,16 @@ export default function SiteChrome() {
         menuOpen={open === "menu"}
         searchOpen={open === "search"}
         contactOpen={open === "contact"}
+        cartOpen={open === "cart"}
         onMenu={() => (open === "menu" ? hide() : show("menu"))}
-        onSearch={() => show("search")}
-        onContact={() => show("contact")}
+        onSearch={() => (open === "search" ? hide() : show("search"))}
+        onContact={() => (open === "contact" ? hide() : show("contact"))}
+        onCart={() => (open === "cart" ? hide() : show("cart"))}
       />
       {open === "menu" && <MenuDrawer closing={closing} onClose={hide} />}
       {open === "search" && <SearchPanel closing={closing} onClose={hide} />}
       {open === "contact" && <ContactPanel closing={closing} onClose={hide} />}
+      {open === "cart" && <CartDrawer closing={closing} onClose={hide} />}
     </>
   );
 }

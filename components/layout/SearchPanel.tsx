@@ -1,37 +1,12 @@
 // components/layout/SearchPanel.tsx
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { searchIndex, trendingSearches } from "@/lib/data";
+import { trendingSearches } from "@/lib/data";
 import { CloseIcon, SearchIcon } from "@/components/ui/Icons";
-import type { SearchIndexItem } from "@/app/api/search/index/route";
-import { searchCatalogItems } from "@/lib/searchCatalog";
-
-const DIETARY_CHIPS = [
-  "Halal",
-  "Vegetarian",
-  "No Beef",
-  "No Seafood",
-  "No Pork",
-  "Non-Spicy",
-];
-
-const STATIC_FALLBACK_ITEMS: SearchIndexItem[] = (searchIndex || []).map(
-  ([name, kind, href], idx) => ({
-    id: `static-${idx}`,
-    type: href?.startsWith("/delivery") ? "delivery" : "catering",
-    title: name,
-    description: "",
-    category: kind,
-    href,
-    price: 0,
-    dietaryTags: [],
-    allergens: [],
-    keywords: [kind],
-  })
-);
+import { useCatalogSearch } from "@/hooks/useCatalogSearch";
 
 export default function SearchPanel({
   closing,
@@ -43,39 +18,15 @@ export default function SearchPanel({
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
-  const [liveItems, setLiveItems] = useState<SearchIndexItem[]>([]);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/search/index")
-      .then((res) => res.json())
-      .then((data) => {
-        if (!cancelled && Array.isArray(data.items)) {
-          setLiveItems(data.items);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const {
+    results: hits,
+    debouncedQuery,
+    availableChips,
+  } = useCatalogSearch({ query, selectedChips });
 
-  const mergedCatalog = useMemo(() => {
-    const seen = new Set(
-      liveItems.map((i) => `${i.href}::${i.title.toLowerCase()}`)
-    );
-    const extras = STATIC_FALLBACK_ITEMS.filter(
-      (s) => !seen.has(`${s.href}::${s.title.toLowerCase()}`)
-    );
-    return [...liveItems, ...extras];
-  }, [liveItems]);
-
-  const { results: hits } = useMemo(
-    () => searchCatalogItems(mergedCatalog, query, selectedChips),
-    [mergedCatalog, query, selectedChips]
-  );
-
-  const hasCriteria = query.trim().length > 0 || selectedChips.length > 0;
+  const hasCriteria =
+    debouncedQuery.trim().length >= 2 || selectedChips.length > 0;
 
   const goToSearchPage = (nextQ = query, nextChips = selectedChips) => {
     const params = new URLSearchParams();
@@ -88,15 +39,14 @@ export default function SearchPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!hasCriteria) return;
+    if (query.trim().length === 0 && selectedChips.length === 0) return;
     goToSearchPage();
   };
 
   const toggleChip = (chip: string) => {
-    const next = selectedChips.includes(chip)
-      ? selectedChips.filter((c) => c !== chip)
-      : [...selectedChips, chip];
-    setSelectedChips(next);
+    setSelectedChips((prev) =>
+      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]
+    );
   };
 
   return (
@@ -154,7 +104,7 @@ export default function SearchPanel({
                   View Results ({hits.length})
                 </button>
               )}
-              {hasCriteria && (
+              {(query.length > 0 || selectedChips.length > 0) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -168,35 +118,35 @@ export default function SearchPanel({
               )}
             </label>
 
-            {/* Quick Dietary Chips */}
-            <div
-              className="flex animate-rise flex-wrap items-center gap-2 motion-reduce:animate-none"
-              style={{ animationDelay: ".16s" }}
-            >
-              <span className="mr-1 text-[11px] uppercase tracking-[0.14em] text-mute">
-                Dietary
-              </span>
-              {DIETARY_CHIPS.map((chip) => {
-                const active = selectedChips.includes(chip);
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => toggleChip(chip)}
-                    className={`h-8 cursor-pointer border px-3.5 text-[12px] transition-colors duration-[200ms] ${
-                      active
-                        ? "border-ink bg-ink text-white"
-                        : "border-line bg-white text-ink-soft hover:border-ink hover:text-ink"
-                    }`}
-                  >
-                    {chip}
-                  </button>
-                );
-              })}
-            </div>
+            {availableChips.length > 0 && (
+              <div
+                className="flex animate-rise flex-wrap items-center gap-2 motion-reduce:animate-none"
+                style={{ animationDelay: ".16s" }}
+              >
+                <span className="mr-1 text-[11px] uppercase tracking-[0.14em] text-mute">
+                  Dietary
+                </span>
+                {availableChips.map((chip) => {
+                  const active = selectedChips.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => toggleChip(chip)}
+                      className={`h-8 cursor-pointer border px-3.5 text-[12px] transition-colors duration-[200ms] ${
+                        active
+                          ? "border-ink bg-ink text-white"
+                          : "border-line bg-white text-ink-soft hover:border-ink hover:text-ink"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </form>
 
-          {/* Trending Searches: clicking opens /search?q=... directly */}
           {!hasCriteria ? (
             <div
               className="flex animate-rise flex-col gap-4 motion-reduce:animate-none"
@@ -219,10 +169,12 @@ export default function SearchPanel({
               </div>
             </div>
           ) : (
-            /* Quick Preview + Direct Link to Full Search Page */
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <span role="status" className="text-[11px] uppercase tracking-[0.14em] text-mute">
+                <span
+                  role="status"
+                  className="text-[11px] uppercase tracking-[0.14em] text-mute"
+                >
                   Top matches ({hits.length} total)
                 </span>
                 <button

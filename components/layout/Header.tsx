@@ -1,4 +1,4 @@
-//app/components/layout/Header.tsx
+// app/components/layout/Header.tsx
 "use client";
 
 import Link from "next/link";
@@ -9,9 +9,11 @@ interface HeaderProps {
   menuOpen: boolean;
   searchOpen: boolean;
   contactOpen: boolean;
+  cartOpen: boolean;
   onMenu: () => void;
   onSearch: () => void;
   onContact: () => void;
+  onCart: () => void;
 }
 
 const textBtn =
@@ -19,9 +21,17 @@ const textBtn =
 const iconBtn =
   "relative flex items-center gap-2.5 border-0 bg-transparent py-2.5 text-[13px] tracking-[0.01em] text-inherit cursor-pointer";
 
-export default function Header({ menuOpen, searchOpen, contactOpen, onMenu, onSearch, onContact }: HeaderProps) {
-  const { items } = useDeliveryCart();
-  const count = items.reduce((sum, item) => sum + item.quantity, 0);
+export default function Header({
+  menuOpen,
+  searchOpen,
+  contactOpen,
+  cartOpen,
+  onMenu,
+  onSearch,
+  onContact,
+  onCart,
+}: HeaderProps) {
+  const { totalQuantity } = useDeliveryCart();
 
   return (
     <header className="group fixed inset-x-0 top-0 z-30 border-b border-transparent bg-white/80 text-ink backdrop-blur-sm transition-colors duration-[350ms] hover:border-line hover:bg-white focus-within:border-line focus-within:bg-white">
@@ -55,17 +65,24 @@ export default function Header({ menuOpen, searchOpen, contactOpen, onMenu, onSe
           <Link aria-label="Account" className={iconBtn} href="/account">
             <UserIcon />
           </Link>
-          <Link href="/cart" aria-label={`Bag, ${count} items`} className={iconBtn}>
+          <button
+            type="button"
+            onClick={onCart}
+            aria-expanded={cartOpen}
+            aria-controls="cart-drawer"
+            aria-label={`Bag, ${totalQuantity} items`}
+            className={iconBtn}
+          >
             <BagIcon />
-            {count > 0 && (
+            {totalQuantity > 0 && (
               <span
                 aria-hidden="true"
                 className="absolute right-[-6px] top-1 flex h-[13px] min-w-[13px] items-center justify-center rounded-[7px] bg-ink px-1 text-[8px] text-white"
               >
-                {count}
+                {totalQuantity}
               </span>
             )}
-          </Link>
+          </button>
         </div>
       </div>
     </header>

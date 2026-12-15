@@ -29,11 +29,12 @@ const TIER_10_SECTORS: Record<string, string> = {
 };
 
 // +$20: Jurong and Tuas
-const TIER_20_SECTORS = new Set(["62", "63"]);
+const TIER_20_SECTORS = new Set(["60","61","62", "63","64"]);
 
 /**
- * Checks if WGS84 coordinates (from OneMap LATITUDE / LONGITUDE) fall inside Sentosa Island.
- * Sentosa Island sits south of Keppel Harbour (~1.2615°N) between 103.805°E and 103.855°E.
+ * Checks if WGS84 coordinates (from OneMap LATITUDE / LONGITUDE) fall on Sentosa
+ * or Singapore's Southern Islands (e.g. Kusu Island, St. John's, Lazarus)
+ * south of Keppel Harbour (~1.2615°N).
  */
 export function isSentosaCoordinate(
   latitude?: number | string | null,
@@ -46,7 +47,7 @@ export function isSentosaCoordinate(
     return false;
   }
 
-  return lat >= 1.235 && lat <= 1.2615 && lng >= 103.805 && lng <= 103.855;
+  return lat >= 1.20 && lat <= 1.2615 && lng >= 103.80 && lng <= 103.875;
 }
 
 export function getLocationSurcharge(

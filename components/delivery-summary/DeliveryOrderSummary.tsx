@@ -255,16 +255,16 @@ export default function DeliveryOrderSummary({
                   +S${surchargeAmount.toFixed(2)}
                 </span>
               </div>
-            )}
-
-            <div className="flex items-center justify-between text-neutral-700">
-              <span>Service Charge (10%)</span>
-              <span className="font-medium text-neutral-900">
-                S${pricing.serviceCharge.toFixed(2)}
-              </span>
-            </div>
+            )}    
           </>
         )}
+        
+        <div className="flex items-center justify-between text-neutral-700">
+          <span>Service Charge (10%)</span>
+          <span className="font-medium text-neutral-900">
+            S${pricing.serviceCharge.toFixed(2)}
+          </span>
+        </div>
 
         <div className="flex items-center justify-between text-neutral-700">
           <span>GST (9%)</span>

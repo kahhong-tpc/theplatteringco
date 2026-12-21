@@ -31,15 +31,18 @@ export function calculateDeliveryPricing(
   );
 
   if (isSelfPickup) {
-    const gstAmount = isEmpty ? 0 : Number((cleanSubtotal * 0.09).toFixed(2));
-    const grandTotal = Number((cleanSubtotal + gstAmount).toFixed(2));
+    const serviceCharge = isEmpty ? 0 : Number((cleanSubtotal * 0.1).toFixed(2));
+    const taxableBase = Number((cleanSubtotal + serviceCharge).toFixed(2));
+    const gstAmount = isEmpty ? 0 : Number((taxableBase * 0.09).toFixed(2));
+    const grandTotal = Number((taxableBase + gstAmount).toFixed(2));
+    
     return {
       isEmpty,
       isFreeStandardDelivery: false,
       amountToFreeDelivery: 0,
       standardDeliveryFee: 0,
       totalDeliveryFee: 0,
-      serviceCharge: 0,
+      serviceCharge,
       gstAmount,
       grandTotal,
     };
